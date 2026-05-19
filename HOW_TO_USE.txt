@@ -1,0 +1,89 @@
+============================================================
+  HOW TO USE THESE FILES
+  Your project is at: D:\chatbot\
+============================================================
+
+STEP 1 — BACKEND FILES
+Replace these files in your project:
+
+  FROM THIS ZIP                              →  COPY TO YOUR PROJECT
+  ─────────────────────────────────────────────────────────────────
+  a_project/manage.py                        →  D:\chatbot\a_project\manage.py
+  a_project/a_project/settings.py            →  D:\chatbot\a_project\a_project\settings.py
+  a_project/a_project/urls.py                →  D:\chatbot\a_project\a_project\urls.py
+  a_project/a_project/wsgi.py                →  D:\chatbot\a_project\a_project\wsgi.py
+  a_project/chatbot/models.py                →  D:\chatbot\a_project\chatbot\models.py
+  a_project/chatbot/views.py                 →  D:\chatbot\a_project\chatbot\views.py
+  a_project/chatbot/urls.py                  →  D:\chatbot\a_project\chatbot\urls.py
+  a_project/chatbot/admin.py                 →  D:\chatbot\a_project\chatbot\admin.py
+
+
+STEP 2 — FRONTEND FILES
+Replace these files in your project:
+
+  FROM THIS ZIP                              →  COPY TO YOUR PROJECT
+  ─────────────────────────────────────────────────────────────────
+  chatbot-ui/src/app/chat/chat.ts            →  D:\chatbot\chatbot-ui\src\app\chat\chat.ts
+  chatbot-ui/src/app/chat/chat.html          →  D:\chatbot\chatbot-ui\src\app\chat\chat.html
+  chatbot-ui/src/app/chat/chat.css           →  D:\chatbot\chatbot-ui\src\app\chat\chat.css
+  chatbot-ui/src/app/app.config.ts           →  D:\chatbot\chatbot-ui\src\app\app.config.ts
+  chatbot-ui/src/app/app.ts                  →  D:\chatbot\chatbot-ui\src\app\app.ts
+  chatbot-ui/src/app/app.html                →  D:\chatbot\chatbot-ui\src\app\app.html
+  chatbot-ui/src/app/app.routes.ts           →  D:\chatbot\chatbot-ui\src\app\app.routes.ts
+
+
+STEP 3 — SETTINGS
+Open a_project/a_project/settings.py and change the DB password:
+  'PASSWORD': 'your_password_here',   ← change to your actual PostgreSQL password
+
+
+STEP 4 — RUN
+Open TWO terminals:
+
+  Terminal 1 (Django backend):
+    cd D:\chatbot\a_project
+    python manage.py runserver
+
+  Terminal 2 (Angular frontend):
+    cd D:\chatbot\chatbot-ui
+    ng serve
+
+Then open: http://localhost:4200
+
+
+============================================================
+  WHAT CHANGED / WHAT WAS FIXED
+============================================================
+
+BACKEND (views.py):
+  ✅ Every API prints clear "===== API HIT =====" log in terminal
+  ✅ Each step inside the function is logged (Step 1, Step 2...)
+  ✅ Edit/Update flow has detailed step-by-step comments
+  ✅ Added rename_conversation API
+  ✅ Added delete_conversation API
+  ✅ Better error messages
+
+FRONTEND (chat.ts + chat.html + chat.css):
+  ✅ No more ugly browser prompt() for editing
+  ✅ Proper INLINE EDIT box — textarea appears inside the bubble
+  ✅ Press Enter to save edit, Escape to cancel
+  ✅ "Typing..." indicator while waiting for AI
+  ✅ "♻️ Regenerating..." indicator while edit is processing
+  ✅ Send button disabled while waiting (no duplicate sends)
+  ✅ Rename + Delete buttons on sidebar chats
+  ✅ Dark theme, clean ChatGPT-like look
+
+
+============================================================
+  API ENDPOINTS (for reference / explaining to sir)
+============================================================
+
+  POST   /api/conversation/create/          Create new chat
+  GET    /api/conversations/                Get all chats (sidebar)
+  PUT    /api/conversation/rename/<id>/     Rename a chat
+  DELETE /api/conversation/delete/<id>/     Delete entire chat
+
+  POST   /api/chat/                         Send message + get AI reply
+  GET    /api/messages/<conv_id>/           Get all messages for a chat
+  PUT    /api/update/<id>/                  Edit message + regenerate AI
+  DELETE /api/delete/<id>/                  Delete one message
