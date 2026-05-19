@@ -1,0 +1,336 @@
+import { Component, OnInit, OnDestroy, AfterViewChecked, ElementRef, ViewChild } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { HttpClient, HttpClientModule } from '@angular/common/http';
+import { timeout, catchError, of } from 'rxjs';
+
+const API = 'http://localhost:8000/api';
+const HTTP_TIMEOUT_MS = 120000;
+const QUICK_HTTP_TIMEOUT_MS = 10000;
+const MAX_MESSAGE_LENGTH = 4000;
+
+interface ChatMessage {
+  id?: number;
+  text: string;
+  sender: string;
+}
+
+@Component({
+  selector: 'app-chat',
+  standalone: true,
+  imports: [CommonModule, FormsModule, HttpClientModule],
+  templateUrl: './chat.html',
+  styleUrls: ['./chat.css']
+})
+export class Chat implements OnInit, OnDestroy, AfterViewChecked {
+  @ViewChild('chatBox') private chatBox!: ElementRef;
+
+  messages: ChatMessage[] = [];
+  conversations: any[] = [];
+  userInput = '';
+  currentConversationId: number | null = null;
+  isSending = false;
+  isCreatingConversation = false;
+  isRegenerating = false;
+  editingMessageId: number | null = null;
+  editDraft = '';
+  connectionStatus = 'Checking...';
+  statusLevel: 'ok' | 'degraded' | 'offline' = 'offline';
+  errorBanner = '';
+
+  private shouldScroll = false;
+  private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly httpOptions = { withCredentials: true };
+
+  constructor(private http: HttpClient) {}
+
+  get isBusy(): boolean {
+    return this.isSending || this.isCreatingConversation || this.isRegenerating;
+  }
+
+  ngOnInit() {
+    this.loadConversations();
+    this.checkBackendHealth();
+    this.healthTimer = setInterval(() => this.checkBackendHealth(), 30000);
+  }
+
+  ngOnDestroy() {
+    if (this.healthTimer) {
+      clearInterval(this.healthTimer);
+    }
+  }
+
+  ngAfterViewChecked() {
+    if (this.shouldScroll) {
+      this.scrollToBottom();
+      this.shouldScroll = false;
+    }
+  }
+
+  isSystemMessage(msg: ChatMessage): boolean {
+    return msg.text.startsWith('SYSTEM_ERROR');
+  }
+
+  displayMessageText(msg: ChatMessage): string {
+    if (!this.isSystemMessage(msg)) return msg.text;
+
+    const details = msg.text.replace(/^SYSTEM_ERROR:\s*/i, '').trim().toLowerCase();
+    if (details.includes('quota') || details.includes('429') || details.includes('rate limit')) {
+      return 'AI temporarily unavailable. Gemini quota is currently exhausted and the fallback did not complete. Please retry after checking the AI services.';
+    }
+    if (details.includes('timed out') || details.includes('timeout')) {
+      return 'AI temporarily unavailable. The fallback service timed out. Please retry after checking Ollama.';
+    }
+    if (details.includes('connection')) {
+      return 'AI temporarily unavailable. The fallback service appears offline. Please retry after checking Ollama.';
+    }
+    return 'AI temporarily unavailable. Please retry after checking the AI services.';
+  }
+
+  hasSystemErrorAtEnd(): boolean {
+    const last = this.messages[this.messages.length - 1];
+    return !!last && last.sender === 'bot' && this.isSystemMessage(last);
+  }
+
+  checkBackendHealth() {
+    this.http.get<any>(`${API}/health/`, this.httpOptions).pipe(
+      timeout(10000),
+      catchError(() => of(null))
+    ).subscribe(res => {
+      if (!res) {
+        this.statusLevel = 'offline';
+        this.connectionStatus = 'Backend offline';
+        return;
+      }
+      const db = res.checks?.database === 'ok';
+      const g = res.checks?.gemini === 'ok';
+      const o = res.checks?.ollama === 'ok';
+      if (db && (g || o)) {
+        this.statusLevel = 'ok';
+        this.connectionStatus = g ? 'Gemini ready' : 'Ollama ready';
+      } else if (db) {
+        this.statusLevel = 'degraded';
+        this.connectionStatus = 'DB ok - AI offline';
+      } else {
+        this.statusLevel = 'offline';
+        this.connectionStatus = 'Database error';
+      }
+    });
+  }
+
+  private syncMessagesFromServer(data: ChatMessage[]) {
+    this.messages = data;
+    this.shouldScroll = true;
+  }
+
+  private applyDataShield(text: string): string {
+    const emailRegex = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,4}/gi;
+    const phoneRegex = /(\+?\d{1,3}[- ]?)?\d{10}/g;
+    return text.replace(emailRegex, '[REDACTED]').replace(phoneRegex, '[REDACTED]');
+  }
+
+  loadConversations() {
+    this.http.get<any[]>(`${API}/conversations/`, this.httpOptions).pipe(
+      timeout(QUICK_HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: data => (this.conversations = data),
+      error: () => {
+        this.statusLevel = 'offline';
+        this.connectionStatus = 'Backend offline';
+      }
+    });
+  }
+
+  newChat() {
+    if (this.isBusy) return;
+    this.currentConversationId = null;
+    this.messages = [];
+    this.cancelEdit();
+    this.errorBanner = '';
+  }
+
+  renameConversation(conv: any, event: Event) {
+    event.stopPropagation();
+    if (this.isBusy) return;
+    const title = prompt('Rename chat:', conv.title);
+    if (!title?.trim()) return;
+    this.http.put(`${API}/conversation/rename/${conv.id}/`, { title: title.trim() }, this.httpOptions).pipe(
+      timeout(QUICK_HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: () => this.loadConversations(),
+      error: () => this.errorBanner = 'Rename failed.'
+    });
+  }
+
+  deleteConversation(conv: any, event: Event) {
+    event.stopPropagation();
+    if (this.isBusy) return;
+    if (!confirm(`Delete chat "${conv.title}"?`)) return;
+    this.http.delete(`${API}/conversation/delete/${conv.id}/`, this.httpOptions).pipe(
+      timeout(QUICK_HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: () => {
+        if (this.currentConversationId === conv.id) {
+          this.currentConversationId = null;
+          this.messages = [];
+        }
+        this.loadConversations();
+      },
+      error: () => this.errorBanner = 'Delete chat failed.'
+    });
+  }
+
+  loadChat(id: number) {
+    if (this.isBusy) return;
+    this.currentConversationId = id;
+    this.cancelEdit();
+    this.errorBanner = '';
+    this.http.get<ChatMessage[]>(`${API}/messages/${id}/`, this.httpOptions).pipe(
+      timeout(QUICK_HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: data => this.syncMessagesFromServer(data),
+      error: () => this.errorBanner = 'Could not load messages.'
+    });
+  }
+
+  sendMessage() {
+    const text = this.userInput.trim();
+    if (!text || this.isBusy) return;
+
+    if (text.length > MAX_MESSAGE_LENGTH) {
+      this.errorBanner = `Message too long. Keep it under ${MAX_MESSAGE_LENGTH} characters.`;
+      return;
+    }
+
+    if (!this.currentConversationId) {
+      this.isCreatingConversation = true;
+      this.isSending = true;
+      this.errorBanner = '';
+      this.http.post<any>(`${API}/conversation/create/`, {}, this.httpOptions).pipe(
+        timeout(QUICK_HTTP_TIMEOUT_MS)
+      ).subscribe({
+        next: res => {
+          this.currentConversationId = res.id;
+          this.loadConversations();
+          this.isCreatingConversation = false;
+          this.executeSend();
+        },
+        error: () => {
+          this.errorBanner = 'Could not create chat. Check Django and database connection.';
+          this.isCreatingConversation = false;
+          this.isSending = false;
+        }
+      });
+    } else {
+      this.executeSend();
+    }
+  }
+
+  private executeSend() {
+    const secureText = this.applyDataShield(this.userInput.trim());
+    this.userInput = '';
+    this.isSending = true;
+    this.errorBanner = '';
+    this.cancelEdit();
+
+    this.http.post<any>(`${API}/chat/`, {
+      message: secureText,
+      conversation_id: this.currentConversationId
+    }, this.httpOptions).pipe(timeout(HTTP_TIMEOUT_MS)).subscribe({
+      next: (res) => {
+        if (res.new_title) this.loadConversations();
+        if (res.messages) this.syncMessagesFromServer(res.messages);
+        this.isSending = false;
+      },
+      error: () => {
+        this.errorBanner = 'Send failed - is Django running on port 8000?';
+        this.isSending = false;
+        if (this.currentConversationId) this.loadChat(this.currentConversationId);
+      }
+    });
+  }
+
+  retryAfterError() {
+    const lastUser = [...this.messages].reverse().find(m => m.sender === 'user' && m.id);
+    if (!lastUser?.id || this.isBusy) return;
+    this.isRegenerating = true;
+    this.errorBanner = '';
+    this.http.put<any>(`${API}/update/${lastUser.id}/`, { text: lastUser.text }, this.httpOptions).pipe(
+      timeout(HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: res => {
+        if (res.messages) this.syncMessagesFromServer(res.messages);
+        this.isRegenerating = false;
+      },
+      error: () => {
+        this.errorBanner = 'Retry failed - Gemini quota or Ollama fallback still needs attention.';
+        this.isRegenerating = false;
+      }
+    });
+  }
+
+  startEdit(msg: ChatMessage) {
+    if (!msg.id || this.isBusy) return;
+    this.editingMessageId = msg.id;
+    this.editDraft = msg.text;
+  }
+
+  cancelEdit() {
+    this.editingMessageId = null;
+    this.editDraft = '';
+  }
+
+  saveEdit(msg: ChatMessage) {
+    if (!msg.id || !this.editDraft.trim() || this.isBusy) return;
+    if (this.editDraft.trim().length > MAX_MESSAGE_LENGTH) {
+      this.errorBanner = `Edited message too long. Keep it under ${MAX_MESSAGE_LENGTH} characters.`;
+      return;
+    }
+    this.isRegenerating = true;
+    this.errorBanner = '';
+    this.http.put<any>(`${API}/update/${msg.id}/`, { text: this.editDraft.trim() }, this.httpOptions).pipe(
+      timeout(HTTP_TIMEOUT_MS)
+    ).subscribe({
+      next: (res) => {
+        this.cancelEdit();
+        if (res.messages) this.syncMessagesFromServer(res.messages);
+        this.isRegenerating = false;
+      },
+      error: () => {
+        this.errorBanner = 'Edit failed - check Django terminal.';
+        this.isRegenerating = false;
+      }
+    });
+  }
+
+  onEditKeydown(event: KeyboardEvent, msg: ChatMessage) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      this.saveEdit(msg);
+    }
+    if (event.key === 'Escape') this.cancelEdit();
+  }
+
+  deleteMessage(msg: ChatMessage) {
+    if (!msg.id || this.isBusy) return;
+    if (!confirm('Delete this message and all messages after it?')) return;
+    this.isRegenerating = true;
+    this.http.delete<any>(`${API}/delete/${msg.id}/`, this.httpOptions).pipe(timeout(HTTP_TIMEOUT_MS)).subscribe({
+      next: (res) => {
+        if (res.messages) this.syncMessagesFromServer(res.messages);
+        this.isRegenerating = false;
+      },
+      error: () => {
+        this.errorBanner = 'Delete failed.';
+        this.isRegenerating = false;
+      }
+    });
+  }
+
+  private scrollToBottom() {
+    if (this.chatBox?.nativeElement) {
+      const el = this.chatBox.nativeElement;
+      el.scrollTop = el.scrollHeight;
+    }
+  }
+}

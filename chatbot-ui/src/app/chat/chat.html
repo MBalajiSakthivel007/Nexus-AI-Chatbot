@@ -1,0 +1,90 @@
+<div class="app-wrapper">
+
+    <div class="sidebar">
+        <div class="sidebar-header">
+            <div class="app-name">NEXUS CONSOLE</div>
+        </div>
+
+        <div class="conv-list">
+            <div *ngFor="let conv of conversations"
+                 class="conv-item"
+                 [class.active]="conv.id === currentConversationId"
+                 (click)="loadChat(conv.id)">
+                <span class="conv-title">{{ conv.title }}</span>
+                <span class="conv-actions" (click)="$event.stopPropagation()">
+                    <button type="button" class="btn-icon" title="Rename" (click)="renameConversation(conv, $event)" [disabled]="isBusy">R</button>
+                    <button type="button" class="btn-icon btn-danger" title="Delete" (click)="deleteConversation(conv, $event)" [disabled]="isBusy">x</button>
+                </span>
+            </div>
+        </div>
+
+        <div class="sidebar-footer">
+            <button class="btn-new" (click)="newChat()" [disabled]="isBusy">+ NEW LOG ENTRY</button>
+        </div>
+    </div>
+
+    <div class="main">
+        <div class="header">
+            <div class="header-info">
+                <div class="status-indicator" [ngClass]="'status-' + statusLevel"></div>
+                <div class="header-title">ASSISTANT // {{ connectionStatus }}</div>
+            </div>
+            <div *ngIf="isRegenerating" class="regen-banner">Regenerating from database...</div>
+        </div>
+
+        <div *ngIf="errorBanner" class="error-banner">{{ errorBanner }}</div>
+
+        <div class="chat-box" #chatBox>
+            <div *ngFor="let msg of messages"
+                 class="bubble-wrap"
+                 [ngClass]="msg.sender === 'user' ? 'align-user' : 'align-bot'">
+                <div class="bubble"
+                     [ngClass]="msg.sender === 'user' ? 'user-bubble' : 'bot-bubble'"
+                     [class.system-error-bubble]="isSystemMessage(msg)">
+
+                    <div *ngIf="editingMessageId !== msg.id" class="msg-text">{{ displayMessageText(msg) }}</div>
+
+                    <textarea *ngIf="editingMessageId === msg.id"
+                              class="edit-box"
+                              [(ngModel)]="editDraft"
+                              (keydown)="onEditKeydown($event, msg)"></textarea>
+
+                    <div class="msg-actions" *ngIf="msg.id && !isSystemMessage(msg) && msg.sender === 'user'">
+                        <button type="button" class="btn-mini" (click)="startEdit(msg)" [disabled]="isBusy">Edit</button>
+                        <button type="button" class="btn-mini btn-danger" (click)="deleteMessage(msg)" [disabled]="isBusy">Delete</button>
+                        <button *ngIf="editingMessageId === msg.id" type="button" class="btn-mini btn-save" (click)="saveEdit(msg)" [disabled]="isBusy">Save</button>
+                        <button *ngIf="editingMessageId === msg.id" type="button" class="btn-mini" (click)="cancelEdit()">Cancel</button>
+                    </div>
+
+                    <div class="msg-actions" *ngIf="msg.id && isSystemMessage(msg)">
+                        <button type="button" class="btn-mini btn-save" (click)="retryAfterError()" [disabled]="isBusy">Retry AI</button>
+                    </div>
+                </div>
+            </div>
+
+            <div *ngIf="hasSystemErrorAtEnd() && !isRegenerating" class="status-line">
+                <button type="button" class="btn-mini btn-save" (click)="retryAfterError()">Retry last response</button>
+            </div>
+
+            <div *ngIf="isCreatingConversation" class="status-line">Creating chat...</div>
+            <div *ngIf="isSending && !isCreatingConversation" class="status-line">Sending...</div>
+            <div *ngIf="messages.length === 0 && !isSending" class="empty-hint">
+                <h1>NEXUS</h1>
+                <p>Type a message below to start this chat</p>
+            </div>
+        </div>
+
+        <div class="input-area">
+            <div class="input-wrapper">
+                <input [(ngModel)]="userInput"
+                       (keydown.enter)="sendMessage()"
+                       placeholder="Enter command or data..."
+                       class="chat-input"
+                       [disabled]="isBusy">
+                <button class="btn-send" (click)="sendMessage()" [disabled]="isBusy || !userInput.trim()">
+                    {{ isSending ? '...' : 'SEND' }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
