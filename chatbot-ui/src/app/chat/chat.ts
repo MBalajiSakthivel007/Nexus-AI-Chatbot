@@ -5,9 +5,10 @@ import { HttpClient, HttpClientModule } from '@angular/common/http';
 import { timeout, catchError, of } from 'rxjs';
 
 const API = 'http://localhost:8000/api';
-const HTTP_TIMEOUT_MS = 120000;
-const QUICK_HTTP_TIMEOUT_MS = 10000;
+const HTTP_TIMEOUT_MS = 60000;
+const QUICK_HTTP_TIMEOUT_MS = 15000;
 const MAX_MESSAGE_LENGTH = 4000;
+const REQUEST_DEBOUNCE_MS = 300;
 
 interface ChatMessage {
   id?: number;
@@ -41,6 +42,10 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   private shouldScroll = false;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
   private readonly httpOptions = { withCredentials: true };
+  private pendingSendDebounce: ReturnType<typeof setTimeout> | null = null;
+  private pendingEditDebounce: ReturnType<typeof setTimeout> | null = null;
+  private pendingDeleteDebounce: ReturnType<typeof setTimeout> | null = null;
+  private lastSuccessfulMessageId: number | null = null;
 
   constructor(private http: HttpClient) {}
 
@@ -58,6 +63,13 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     if (this.healthTimer) {
       clearInterval(this.healthTimer);
     }
+    this.clearPendingDebounces();
+  }
+
+  private clearPendingDebounces() {
+    if (this.pendingSendDebounce) clearTimeout(this.pendingSendDebounce);
+    if (this.pendingEditDebounce) clearTimeout(this.pendingEditDebounce);
+    if (this.pendingDeleteDebounce) clearTimeout(this.pendingDeleteDebounce);
   }
 
   ngAfterViewChecked() {
@@ -202,6 +214,18 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       return;
     }
 
+    // Debounce rapid clicks
+    if (this.pendingSendDebounce) {
+      clearTimeout(this.pendingSendDebounce);
+    }
+
+    this.pendingSendDebounce = setTimeout(() => {
+      this.pendingSendDebounce = null;
+      this._executeSendFlow();
+    }, REQUEST_DEBOUNCE_MS);
+  }
+
+  private _executeSendFlow() {
     if (!this.currentConversationId) {
       this.isCreatingConversation = true;
       this.isSending = true;
@@ -253,20 +277,29 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   retryAfterError() {
     const lastUser = [...this.messages].reverse().find(m => m.sender === 'user' && m.id);
     if (!lastUser?.id || this.isBusy) return;
-    this.isRegenerating = true;
-    this.errorBanner = '';
-    this.http.put<any>(`${API}/update/${lastUser.id}/`, { text: lastUser.text }, this.httpOptions).pipe(
-      timeout(HTTP_TIMEOUT_MS)
-    ).subscribe({
-      next: res => {
-        if (res.messages) this.syncMessagesFromServer(res.messages);
-        this.isRegenerating = false;
-      },
-      error: () => {
-        this.errorBanner = 'Retry failed - Gemini quota or Ollama fallback still needs attention.';
-        this.isRegenerating = false;
-      }
-    });
+
+    // Debounce retry clicks
+    if (this.pendingEditDebounce) {
+      clearTimeout(this.pendingEditDebounce);
+    }
+
+    this.pendingEditDebounce = setTimeout(() => {
+      this.pendingEditDebounce = null;
+      this.isRegenerating = true;
+      this.errorBanner = '';
+      this.http.put<any>(`${API}/update/${lastUser.id}/`, { text: lastUser.text }, this.httpOptions).pipe(
+        timeout(HTTP_TIMEOUT_MS)
+      ).subscribe({
+        next: res => {
+          if (res.messages) this.syncMessagesFromServer(res.messages);
+          this.isRegenerating = false;
+        },
+        error: () => {
+          this.errorBanner = 'Retry failed - check AI services and try again.';
+          this.isRegenerating = false;
+        }
+      });
+    }, REQUEST_DEBOUNCE_MS);
   }
 
   startEdit(msg: ChatMessage) {
@@ -286,21 +319,30 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       this.errorBanner = `Edited message too long. Keep it under ${MAX_MESSAGE_LENGTH} characters.`;
       return;
     }
-    this.isRegenerating = true;
-    this.errorBanner = '';
-    this.http.put<any>(`${API}/update/${msg.id}/`, { text: this.editDraft.trim() }, this.httpOptions).pipe(
-      timeout(HTTP_TIMEOUT_MS)
-    ).subscribe({
-      next: (res) => {
-        this.cancelEdit();
-        if (res.messages) this.syncMessagesFromServer(res.messages);
-        this.isRegenerating = false;
-      },
-      error: () => {
-        this.errorBanner = 'Edit failed - check Django terminal.';
-        this.isRegenerating = false;
-      }
-    });
+
+    // Debounce edit saves
+    if (this.pendingEditDebounce) {
+      clearTimeout(this.pendingEditDebounce);
+    }
+
+    this.pendingEditDebounce = setTimeout(() => {
+      this.pendingEditDebounce = null;
+      this.isRegenerating = true;
+      this.errorBanner = '';
+      this.http.put<any>(`${API}/update/${msg.id}/`, { text: this.editDraft.trim() }, this.httpOptions).pipe(
+        timeout(HTTP_TIMEOUT_MS)
+      ).subscribe({
+        next: (res) => {
+          this.cancelEdit();
+          if (res.messages) this.syncMessagesFromServer(res.messages);
+          this.isRegenerating = false;
+        },
+        error: () => {
+          this.errorBanner = 'Edit failed - check AI services and try again.';
+          this.isRegenerating = false;
+        }
+      });
+    }, REQUEST_DEBOUNCE_MS);
   }
 
   onEditKeydown(event: KeyboardEvent, msg: ChatMessage) {
@@ -314,17 +356,26 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   deleteMessage(msg: ChatMessage) {
     if (!msg.id || this.isBusy) return;
     if (!confirm('Delete this message and all messages after it?')) return;
-    this.isRegenerating = true;
-    this.http.delete<any>(`${API}/delete/${msg.id}/`, this.httpOptions).pipe(timeout(HTTP_TIMEOUT_MS)).subscribe({
-      next: (res) => {
-        if (res.messages) this.syncMessagesFromServer(res.messages);
-        this.isRegenerating = false;
-      },
-      error: () => {
-        this.errorBanner = 'Delete failed.';
-        this.isRegenerating = false;
-      }
-    });
+
+    // Debounce delete clicks
+    if (this.pendingDeleteDebounce) {
+      clearTimeout(this.pendingDeleteDebounce);
+    }
+
+    this.pendingDeleteDebounce = setTimeout(() => {
+      this.pendingDeleteDebounce = null;
+      this.isRegenerating = true;
+      this.http.delete<any>(`${API}/delete/${msg.id}/`, this.httpOptions).pipe(timeout(HTTP_TIMEOUT_MS)).subscribe({
+        next: (res) => {
+          if (res.messages) this.syncMessagesFromServer(res.messages);
+          this.isRegenerating = false;
+        },
+        error: () => {
+          this.errorBanner = 'Delete failed - check AI services and try again.';
+          this.isRegenerating = false;
+        }
+      });
+    }, REQUEST_DEBOUNCE_MS);
   }
 
   private scrollToBottom() {

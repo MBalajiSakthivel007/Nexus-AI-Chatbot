@@ -47,6 +47,7 @@ class Conversation(models.Model):
     title            = models.CharField(max_length=200, default="New Chat")
     application_type = models.ForeignKey(ApplicationType, on_delete=models.SET_NULL, null=True, blank=True)
     ai_provider      = models.ForeignKey(AIProvider, on_delete=models.SET_NULL, null=True, blank=True)
+    ai_provider_name = models.CharField(max_length=50, default="", blank=True, help_text="Sticky provider for this conversation (e.g., 'gemini', 'groq', 'ollama_primary')")
     created_at       = models.DateTimeField(auto_now_add=True)
     updated_at       = models.DateTimeField(auto_now=True)
 

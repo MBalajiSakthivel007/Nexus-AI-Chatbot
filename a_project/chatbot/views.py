@@ -8,75 +8,25 @@ from django.shortcuts import get_object_or_404
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from .models import Message, Conversation
-import google.generativeai as genai
-import requests
+from .providers import AIOrchestrator, safe_call_ai
+from .conversation_utils import ConversationOptimizer, get_cached_response, cache_response
 import os
 import datetime
+import logging
 
-_PLACEHOLDER_KEYS = {"", "test", "your_key", "your_key_here", "YOUR_KEY", "your_gemini_api_key_here"}
-_raw_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
-GEMINI_API_KEY = _raw_key if _raw_key.lower() not in _PLACEHOLDER_KEYS else ""
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "mistral")
+logger = logging.getLogger(__name__)
+
 MAX_MESSAGE_LENGTH = getattr(settings, "MAX_MESSAGE_LENGTH", 4000)
-
-if GEMINI_API_KEY:
-    genai.configure(api_key=GEMINI_API_KEY)
-
-SYSTEM_PROMPT = """
-You are a Professional Corporate Assistant. You are highly intelligent, efficient, and direct.
-- You provide precise information across business, technology, and coding.
-- NEVER use emojis.
-- NEVER mention your name or any AI system names.
-- Always maintain a professional, senior-level human tone.
-"""
 
 
 def log(step, message):
+    """Simple logging helper"""
     ts = datetime.datetime.now().strftime("%H:%M:%S")
-    print(f"[{ts}] [{step}] {message}")
+    logger.info(f"[{ts}] [{step}] {message}")
 
 
 def is_system_error_text(text):
     return (text or "").startswith("SYSTEM_ERROR")
-
-
-def is_timeout_error(exc):
-    text = str(exc).lower()
-    return "timed out" in text or "timeout" in text
-
-
-def is_quota_error(exc):
-    text = str(exc).lower()
-    return "quota" in text or "429" in text or "rate limit" in text
-
-
-def is_connection_error(exc):
-    text = str(exc).lower()
-    return "connection" in text or "connection refused" in text or "failed to establish" in text
-
-
-def user_safe_ai_error(gemini_err=None, ollama_err=None):
-    if gemini_err and is_quota_error(gemini_err):
-        gemini_msg = "Gemini quota is currently exhausted"
-    elif gemini_err and is_timeout_error(gemini_err):
-        gemini_msg = "Gemini timed out"
-    elif gemini_err:
-        gemini_msg = "Gemini failed"
-    else:
-        gemini_msg = "Gemini was unavailable"
-
-    if ollama_err and is_timeout_error(ollama_err):
-        ollama_msg = "Ollama fallback timed out"
-    elif ollama_err and is_connection_error(ollama_err):
-        ollama_msg = "Ollama fallback is offline"
-    elif ollama_err:
-        ollama_msg = "Ollama fallback failed"
-    else:
-        ollama_msg = "Ollama fallback was unavailable"
-
-    return f"AI temporarily unavailable. {gemini_msg}; {ollama_msg}. Please retry after checking the AI services."
 
 
 def validate_message_text(text):
@@ -117,77 +67,19 @@ def message_scope(request):
 
 
 def build_chat_history(conversation):
-    """Rebuild AI memory from DB — skip SYSTEM_ERROR bot rows."""
-    msgs = Message.objects.filter(conversation=conversation).order_by("id")
-    history = []
-    for m in msgs:
-        if m.sender == "bot" and is_system_error_text(m.text):
-            continue
-        history.append({
-            "role": "user" if m.sender == "user" else "assistant",
-            "content": m.text,
-        })
-    return history
+    """Rebuild AI memory from DB — skip SYSTEM_ERROR bot rows, optimize for long conversations."""
+    return ConversationOptimizer.get_optimized_history(conversation, include_system_error=False)
 
 
-def call_ollama(prompt, history):
-    messages = [{"role": "system", "content": SYSTEM_PROMPT.strip()}]
-    for msg in history:
-        role = "user" if msg["role"] == "user" else "assistant"
-        messages.append({"role": role, "content": msg["content"]})
-    if not history or history[-1]["content"] != prompt:
-        messages.append({"role": "user", "content": prompt})
-
-    resp = requests.post(
-        f"{OLLAMA_URL}/api/chat",
-        json={"model": OLLAMA_MODEL, "messages": messages, "stream": False},
-        timeout=120,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
-
-
-def call_gemini(prompt, history, task="chat"):
-    if not GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY not set in .env file")
-
-    model = genai.GenerativeModel(GEMINI_MODEL)
-
-    if task == "rename":
-        rename_prompt = (
-            f"Summarize this first message into exactly 3 professional words "
-            f"for a chat title: {prompt}. No emojis. No periods."
-        )
-        return model.generate_content(rename_prompt).text.strip()[:50]
-
-    formatted_history = [
-        {"role": "user", "parts": [SYSTEM_PROMPT]},
-        {"role": "model", "parts": ["Acknowledged. Nexus Console online."]},
-    ]
-    for msg in history:
-        role = "user" if msg["role"] == "user" else "model"
-        formatted_history.append({"role": role, "parts": [msg["content"]]})
-
-    chat_session = model.start_chat(history=formatted_history[:-1] if formatted_history else [])
-    response = chat_session.send_message(prompt)
-    return response.text
-
-
-def call_ai(prompt, history, task="chat"):
+def call_ai(prompt, history, task="chat", conversation=None):
+    """Call AI using new provider orchestration (with fallback chain)"""
     try:
-        log("AI", f"Using Gemini for {task}")
-        return call_gemini(prompt, history, task=task)
-    except Exception as gemini_err:
-        log("AI", f"Gemini failed: {gemini_err}")
-        try:
-            if task == "rename":
-                words = prompt.split()[:3]
-                return " ".join(words) if words else "New Chat"
-            log("AI", "Falling back to Ollama")
-            return call_ollama(prompt, history)
-        except Exception as ollama_err:
-            log("AI", f"Ollama failed: {ollama_err}")
-            raise RuntimeError(user_safe_ai_error(gemini_err, ollama_err)) from ollama_err
+        response, provider = AIOrchestrator.call(prompt, history, task=task, conversation=conversation)
+        logger.info(f"AI call succeeded with {provider}")
+        return response
+    except Exception as exc:
+        logger.error(f"All AI providers failed: {exc}")
+        raise
 
 
 def truncate_messages_after(conversation, message_id):
@@ -206,46 +98,48 @@ def regenerate_bot_reply(conversation):
 
     last_user_text = history[-1]["content"]
     log("REGEN", f"Calling AI ({len(history)} messages in history)")
+
+    # Check response cache to avoid duplicate regenerations
+    cached = get_cached_response(conversation.id, last_user_text)
+    if cached:
+        log("REGEN", "Using cached response (duplicate regeneration prevention)")
+        Message.objects.create(text=cached, sender="bot", conversation=conversation)
+        return cached
+
     try:
-        bot_reply = call_ai(last_user_text, history)
+        bot_reply = call_ai(last_user_text, history, conversation=conversation)
+        cache_response(conversation.id, last_user_text, bot_reply)
     except Exception as exc:
         log("REGEN", f"AI error: {exc}")
-        bot_reply = f"SYSTEM_ERROR: {exc}"
+        bot_reply = f"SYSTEM_ERROR: AI temporarily unavailable. Please retry."
 
     Message.objects.create(text=bot_reply, sender="bot", conversation=conversation)
     log("REGEN", f"Saved bot reply ({len(bot_reply)} chars)")
     return bot_reply
 
 
-def _check_gemini_light():
-    if not GEMINI_API_KEY:
-        return "GEMINI_API_KEY missing in .env"
-    try:
-        names = [m.name for m in genai.list_models() if "generateContent" in m.supported_generation_methods]
-        return "ok" if names else "no models available"
-    except Exception as exc:
-        return str(exc)[:120]
-
-
 @api_view(["GET"])
 def health_check(request):
-    checks = {"django": "ok", "database": "unknown", "gemini": "unknown", "ollama": "unknown"}
+    """Health check for all providers"""
+    checks = {"django": "ok", "database": "unknown"}
+
+    # Check database
     try:
         Conversation.objects.count()
         checks["database"] = "ok"
     except Exception as exc:
-        checks["database"] = str(exc)[:120]
+        checks["database"] = "error"
+        logger.error(f"Database health check failed: {exc}")
 
-    checks["gemini"] = _check_gemini_light()
+    # Check all AI providers
+    provider_checks = AIOrchestrator.health_check()
+    checks.update(provider_checks)
 
-    try:
-        requests.get(f"{OLLAMA_URL}/api/tags", timeout=3).raise_for_status()
-        checks["ollama"] = "ok"
-    except Exception as exc:
-        checks["ollama"] = str(exc)[:80]
+    # Overall status
+    db_ok = checks["database"] == "ok"
+    ai_ok = any(v == "ok" for k, v in provider_checks.items() if k != "django")
+    all_ok = db_ok and ai_ok
 
-    ai_ok = checks["gemini"] == "ok" or checks["ollama"] == "ok"
-    all_ok = checks["database"] == "ok" and ai_ok
     return Response({"status": "ok" if all_ok else "degraded", "checks": checks})
 
 
@@ -320,7 +214,7 @@ def chat(request):
     with transaction.atomic():
         if Message.objects.filter(conversation=conversation).count() == 0:
             try:
-                conversation.title = call_ai(user_message, [], task="rename")
+                conversation.title = call_ai(user_message, [], task="rename", conversation=conversation)
                 conversation.save()
                 log("DB", f"Auto-title: {conversation.title}")
             except Exception as exc:
@@ -330,11 +224,19 @@ def chat(request):
         log("DB", "User message saved")
 
         history = build_chat_history(conversation)
-        try:
-            bot_reply = call_ai(user_message, history)
-        except Exception as exc:
-            log("AI", f"Chat failed: {exc}")
-            bot_reply = f"SYSTEM_ERROR: {exc}"
+
+        # Check cache for duplicate sends
+        cached = get_cached_response(conversation.id, user_message)
+        if cached:
+            log("CHAT", "Using cached response (duplicate send prevention)")
+            bot_reply = cached
+        else:
+            try:
+                bot_reply = call_ai(user_message, history, conversation=conversation)
+                cache_response(conversation.id, user_message, bot_reply)
+            except Exception as exc:
+                log("AI", f"Chat failed: {exc}")
+                bot_reply = f"SYSTEM_ERROR: AI temporarily unavailable. Please retry."
 
         Message.objects.create(text=bot_reply, sender="bot", conversation=conversation)
         log("DB", "Bot message saved")
