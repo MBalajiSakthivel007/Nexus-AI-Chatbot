@@ -14,7 +14,7 @@ import os
 import requests
 import logging
 import time
-import signal
+import concurrent.futures
 from typing import Optional, Dict, List, Any
 from datetime import datetime, timedelta
 from .safe_errors import sanitize_error_message, log_safe_error
@@ -164,19 +164,35 @@ class GeminiProvider:
 
     @staticmethod
     def call(prompt: str, history: List[Dict[str, str]], task: str = "chat") -> str:
-        """Call Gemini API with timeout enforcement"""
+        """
+        Call Gemini API with enforced timeout.
+
+        The Gemini SDK does not support a native timeout parameter, so we run
+        the blocking SDK call on a background thread and wait with a hard
+        deadline via concurrent.futures.  If the deadline is exceeded we raise
+        TimeoutError so the orchestrator can fall through to the next provider
+        without blocking the Django worker indefinitely.
+        """
         if not GeminiProvider.available():
             raise RuntimeError("Gemini not configured")
 
         timeout_seconds = TIMEOUTS.get("gemini", 12)
 
         if task == "rename":
-            try:
-                rename_prompt = f"Summarize this first message into exactly 3 professional words for a chat title: {prompt}. No emojis. No periods."
+            def _rename():
+                rename_prompt = (
+                    f"Summarize this first message into exactly 3 professional words "
+                    f"for a chat title: {prompt}. No emojis. No periods."
+                )
                 model = genai.GenerativeModel(GEMINI_MODEL)
-                # Gemini SDK doesn't support direct timeout, but timeout will be enforced via orchestrator
-                result = model.generate_content(rename_prompt).text.strip()[:50]
-                return result
+                return model.generate_content(rename_prompt).text.strip()[:50]
+
+            try:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(_rename)
+                    return future.result(timeout=timeout_seconds)
+            except concurrent.futures.TimeoutError:
+                raise TimeoutError(f"Gemini rename exceeded {timeout_seconds}s timeout")
             except Exception as e:
                 logger.warning(f"Gemini rename failed: {e}")
                 raise
@@ -190,15 +206,23 @@ class GeminiProvider:
             role = "user" if msg["role"] == "user" else "model"
             formatted_history.append({"role": role, "parts": [msg["content"]]})
 
-        try:
+        def _chat():
             model = genai.GenerativeModel(GEMINI_MODEL)
-            chat_session = model.start_chat(history=formatted_history[:-1] if formatted_history else [])
-            # Note: genai SDK doesn't support direct timeout parameter
-            # Timeout enforcement happens at orchestrator level
-            response = chat_session.send_message(prompt)
-            return response.text
+            # formatted_history has system turn prepended; send_message takes the
+            # last user prompt, so we pass all but the final entry as history.
+            chat_session = model.start_chat(
+                history=formatted_history[:-1] if formatted_history else []
+            )
+            return chat_session.send_message(prompt).text
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                future = executor.submit(_chat)
+                return future.result(timeout=timeout_seconds)
+        except concurrent.futures.TimeoutError:
+            raise TimeoutError(f"Gemini call exceeded {timeout_seconds}s timeout")
         except Exception as e:
-            # Gemini-specific error handling
+            # Surface Gemini-internal deadline errors as TimeoutError too
             error_msg = str(e).lower()
             if "deadline" in error_msg or "timed out" in error_msg:
                 raise TimeoutError(f"Gemini call exceeded {timeout_seconds}s timeout") from e
