@@ -6,6 +6,7 @@ Conversation optimization utilities
 """
 
 import logging
+import threading
 from typing import List, Dict, Optional, Tuple
 from .models import Message, Conversation
 
@@ -102,39 +103,46 @@ class ConversationOptimizer:
 
 
 class ResponseCache:
-    """Simple in-memory cache for recent responses to prevent duplicate regenerations"""
+    """
+    Simple in-memory cache for recent responses to prevent duplicate regenerations.
+    Thread-safe for use across concurrent Django worker threads.
+    """
 
     def __init__(self, max_size: int = 10, ttl_seconds: int = 300):
         self.max_size = max_size
         self.ttl_seconds = ttl_seconds
         self.cache: Dict[str, Tuple[str, float]] = {}
+        self._lock = threading.RLock()
 
     def get(self, key: str) -> Optional[str]:
         """Get cached response if still valid"""
-        if key not in self.cache:
-            return None
+        with self._lock:
+            if key not in self.cache:
+                return None
 
-        response, timestamp = self.cache[key]
-        import time
-        if time.time() - timestamp > self.ttl_seconds:
-            del self.cache[key]
-            return None
+            response, timestamp = self.cache[key]
+            import time
+            if time.time() - timestamp > self.ttl_seconds:
+                del self.cache[key]
+                return None
 
-        return response
+            return response
 
     def set(self, key: str, value: str):
         """Cache a response"""
-        import time
-        self.cache[key] = (value, time.time())
+        with self._lock:
+            import time
+            self.cache[key] = (value, time.time())
 
-        # Evict oldest if over capacity
-        if len(self.cache) > self.max_size:
-            oldest_key = min(self.cache.keys(), key=lambda k: self.cache[k][1])
-            del self.cache[oldest_key]
+            # Evict oldest if over capacity
+            if len(self.cache) > self.max_size:
+                oldest_key = min(self.cache.keys(), key=lambda k: self.cache[k][1])
+                del self.cache[oldest_key]
 
     def clear(self):
         """Clear all cached responses"""
-        self.cache.clear()
+        with self._lock:
+            self.cache.clear()
 
     def make_key(self, conversation_id: int, last_user_message: str) -> str:
         """Generate cache key from conversation + last user message"""
