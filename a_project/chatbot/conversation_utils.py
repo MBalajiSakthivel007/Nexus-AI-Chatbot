@@ -55,16 +55,8 @@ class ConversationOptimizer:
         logger.info(f"Conversation {conversation.id} has {len(history)} messages, optimizing context window")
         
         # Keep last N messages
-        keep_count = MAX_CONTEXT_MESSAGES - 2
-        kept_messages = history[-keep_count:]
-        
-        # Create summary hint from earlier messages
-        summary_hint = f"[Earlier conversation context with {len(history) - keep_count} messages truncated. Maintaining topic continuity.]"
-        
-        return [
-            {"role": "user", "content": summary_hint},
-            {"role": "assistant", "content": "Understood. Continuing our conversation with context maintained."},
-        ] + kept_messages
+        keep_count = MAX_CONTEXT_MESSAGES
+        return history[-keep_count:]
 
     @staticmethod
     def estimate_token_count(messages: List[Dict[str, str]]) -> int:
@@ -145,9 +137,11 @@ class ResponseCache:
             self.cache.clear()
 
     def make_key(self, conversation_id: int, last_user_message: str) -> str:
-        """Generate cache key from conversation + last user message"""
+        """Generate cache key from conversation + message count + last user message"""
+        from .models import Message
         import hashlib
-        content = f"{conversation_id}:{last_user_message}".encode()
+        msg_count = Message.objects.filter(conversation_id=conversation_id).count()
+        content = f"{conversation_id}:{msg_count}:{last_user_message}".encode()
         return hashlib.md5(content).hexdigest()
 
 
