@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Optional, Dict, List, Any
 from datetime import datetime, timedelta
+from .safe_errors import sanitize_error_message, log_safe_error
 
 try:
     import google.generativeai as genai
@@ -433,7 +434,9 @@ class AIOrchestrator:
         # All providers failed
         logger.error("All providers exhausted")
         if last_error:
-            raise RuntimeError("AI temporarily unavailable. Please retry.") from last_error
+            safe_msg = sanitize_error_message(last_error)
+            log_safe_error("Provider chain exhaustion", last_error)
+            raise RuntimeError(safe_msg) from last_error
         raise RuntimeError("AI temporarily unavailable. No providers configured.")
 
     @staticmethod
