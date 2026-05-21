@@ -14,6 +14,7 @@ import os
 import requests
 import logging
 import time
+import threading
 import concurrent.futures
 from typing import Optional, Dict, List, Any
 from datetime import datetime, timedelta
@@ -74,47 +75,60 @@ if GEMINI_API_KEY and GEMINI_API_KEY.lower() not in ("", "test", "your_key", "yo
 # ================================================================
 
 class ProviderCooldown:
-    """Track provider failures and enforce cooldown periods"""
+    """
+    Track provider failures and enforce cooldown periods.
+
+    This object is a module-level singleton shared across all Django worker
+    threads.  Every method that reads or mutates the internal dicts is
+    protected by a single RLock so concurrent requests cannot interleave
+    writes and cause KeyErrors or inconsistent cooldown state.
+    """
 
     def __init__(self, cooldown_seconds: int = 60):
         self.cooldown_seconds = cooldown_seconds
         self.failure_times: Dict[str, List[float]] = {}
         self.cooldown_until: Dict[str, float] = {}
+        self._lock = threading.RLock()  # reentrant so nested calls are safe
 
     def record_failure(self, provider: str):
-        """Record a provider failure"""
-        if provider not in self.failure_times:
-            self.failure_times[provider] = []
-        self.failure_times[provider].append(time.time())
-        # Keep only last 5 failures
-        self.failure_times[provider] = self.failure_times[provider][-5:]
+        """Record a provider failure (thread-safe)."""
+        with self._lock:
+            if provider not in self.failure_times:
+                self.failure_times[provider] = []
+            self.failure_times[provider].append(time.time())
+            # Keep only last 5 failures
+            self.failure_times[provider] = self.failure_times[provider][-5:]
 
     def is_in_cooldown(self, provider: str) -> bool:
-        """Check if provider is in cooldown"""
-        if provider not in self.cooldown_until:
+        """Check if provider is in cooldown (thread-safe)."""
+        with self._lock:
+            if provider not in self.cooldown_until:
+                return False
+            if time.time() < self.cooldown_until[provider]:
+                return True
+            # Cooldown expired — remove entry
+            del self.cooldown_until[provider]
             return False
-        if time.time() < self.cooldown_until[provider]:
-            return True
-        # Cooldown expired
-        del self.cooldown_until[provider]
-        return False
 
     def should_cooldown(self, provider: str) -> bool:
-        """Check if we should trigger cooldown (3 failures in 2 minutes)"""
-        if provider not in self.failure_times:
-            return False
-        recent = [t for t in self.failure_times[provider] if time.time() - t < 120]
-        return len(recent) >= 3
+        """Check if we should trigger cooldown (3 failures in 2 minutes, thread-safe)."""
+        with self._lock:
+            if provider not in self.failure_times:
+                return False
+            recent = [t for t in self.failure_times[provider] if time.time() - t < 120]
+            return len(recent) >= 3
 
     def activate_cooldown(self, provider: str):
-        """Activate cooldown for this provider"""
-        self.cooldown_until[provider] = time.time() + self.cooldown_seconds
+        """Activate cooldown for this provider (thread-safe)."""
+        with self._lock:
+            self.cooldown_until[provider] = time.time() + self.cooldown_seconds
         logger.warning(f"Provider {provider} in cooldown for {self.cooldown_seconds}s")
 
     def clear_failures(self, provider: str):
-        """Clear failure history (on successful call)"""
-        if provider in self.failure_times:
-            self.failure_times[provider] = []
+        """Clear failure history on successful call (thread-safe)."""
+        with self._lock:
+            if provider in self.failure_times:
+                self.failure_times[provider] = []
 
 
 # Global cooldown tracker
