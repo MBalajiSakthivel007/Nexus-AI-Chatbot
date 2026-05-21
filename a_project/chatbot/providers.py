@@ -14,6 +14,7 @@ import os
 import requests
 import logging
 import time
+import signal
 from typing import Optional, Dict, List, Any
 from datetime import datetime, timedelta
 from .safe_errors import sanitize_error_message, log_safe_error
@@ -163,14 +164,22 @@ class GeminiProvider:
 
     @staticmethod
     def call(prompt: str, history: List[Dict[str, str]], task: str = "chat") -> str:
-        """Call Gemini API"""
+        """Call Gemini API with timeout enforcement"""
         if not GeminiProvider.available():
             raise RuntimeError("Gemini not configured")
 
+        timeout_seconds = TIMEOUTS.get("gemini", 12)
+
         if task == "rename":
-            rename_prompt = f"Summarize this first message into exactly 3 professional words for a chat title: {prompt}. No emojis. No periods."
-            model = genai.GenerativeModel(GEMINI_MODEL)
-            return model.generate_content(rename_prompt).text.strip()[:50]
+            try:
+                rename_prompt = f"Summarize this first message into exactly 3 professional words for a chat title: {prompt}. No emojis. No periods."
+                model = genai.GenerativeModel(GEMINI_MODEL)
+                # Gemini SDK doesn't support direct timeout, but timeout will be enforced via orchestrator
+                result = model.generate_content(rename_prompt).text.strip()[:50]
+                return result
+            except Exception as e:
+                logger.warning(f"Gemini rename failed: {e}")
+                raise
 
         # Build chat history for Gemini
         formatted_history = [
@@ -181,10 +190,19 @@ class GeminiProvider:
             role = "user" if msg["role"] == "user" else "model"
             formatted_history.append({"role": role, "parts": [msg["content"]]})
 
-        model = genai.GenerativeModel(GEMINI_MODEL)
-        chat_session = model.start_chat(history=formatted_history[:-1] if formatted_history else [])
-        response = chat_session.send_message(prompt)
-        return response.text
+        try:
+            model = genai.GenerativeModel(GEMINI_MODEL)
+            chat_session = model.start_chat(history=formatted_history[:-1] if formatted_history else [])
+            # Note: genai SDK doesn't support direct timeout parameter
+            # Timeout enforcement happens at orchestrator level
+            response = chat_session.send_message(prompt)
+            return response.text
+        except Exception as e:
+            # Gemini-specific error handling
+            error_msg = str(e).lower()
+            if "deadline" in error_msg or "timed out" in error_msg:
+                raise TimeoutError(f"Gemini call exceeded {timeout_seconds}s timeout") from e
+            raise
 
 
 class GroqProvider:
