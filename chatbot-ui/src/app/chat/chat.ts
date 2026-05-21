@@ -44,6 +44,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   private readonly httpOptions = { withCredentials: true };
   private pendingSendDebounce: ReturnType<typeof setTimeout> | null = null;
   private pendingEditDebounce: ReturnType<typeof setTimeout> | null = null;
+  private pendingRetryDebounce: ReturnType<typeof setTimeout> | null = null;
   private pendingDeleteDebounce: ReturnType<typeof setTimeout> | null = null;
   private lastSuccessfulMessageId: number | null = null;
 
@@ -69,6 +70,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   private clearPendingDebounces() {
     if (this.pendingSendDebounce) clearTimeout(this.pendingSendDebounce);
     if (this.pendingEditDebounce) clearTimeout(this.pendingEditDebounce);
+    if (this.pendingRetryDebounce) clearTimeout(this.pendingRetryDebounce);
     if (this.pendingDeleteDebounce) clearTimeout(this.pendingDeleteDebounce);
   }
 
@@ -279,12 +281,12 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     if (!lastUser?.id || this.isBusy) return;
 
     // Debounce retry clicks
-    if (this.pendingEditDebounce) {
-      clearTimeout(this.pendingEditDebounce);
+    if (this.pendingRetryDebounce) {
+      clearTimeout(this.pendingRetryDebounce);
     }
 
-    this.pendingEditDebounce = setTimeout(() => {
-      this.pendingEditDebounce = null;
+    this.pendingRetryDebounce = setTimeout(() => {
+      this.pendingRetryDebounce = null;
       this.isRegenerating = true;
       this.errorBanner = '';
       this.http.put<any>(`${API}/update/${lastUser.id}/`, { text: lastUser.text }, this.httpOptions).pipe(
