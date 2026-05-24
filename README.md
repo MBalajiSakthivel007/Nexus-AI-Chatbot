@@ -1,197 +1,87 @@
-# NEXUS CONSOLE - Context-Aware CRUD AI Chatbot
+# Nexus AI Chatbot 🤖
 
-NEXUS CONSOLE is an internship project that demonstrates context-aware CRUD for an AI chatbot. The main engineering idea is simple: chat messages are not independent rows. If an old user message is edited or deleted, every later AI response may become invalid, so the backend truncates the future timeline, rebuilds context from PostgreSQL, regenerates the AI reply, and sends the fresh database state back to Angular.
+An enterprise-grade, high-performance AI Chatbot featuring a custom **multi-provider fallback orchestration system**, dynamic loading UI, and strict data privacy shields. 
 
-## Tech Stack
+Built with **Django (PostgreSQL)** for the robust backend and **Angular** for the seamless, interactive frontend interface.
 
-| Layer | Technology |
-|---|---|
-| Frontend | Angular standalone components, TypeScript, HTML, CSS |
-| Backend | Django, Django REST Framework |
-| Database | PostgreSQL, optional SQLite for local fallback |
-| AI | Gemini primary, Ollama/Mistral fallback |
+## 🌟 Key Features
 
-## Core Features
+### 1. Advanced AI Orchestration & Fallback Engine
+Never experience downtime. The orchestrator automatically routes requests through a priority chain of AI models. If one API is exhausted or offline, it instantly (0ms delay) falls back to the next available provider.
+- **Tier 1:** Groq (Llama 3.1 8B Instant) - *Ultra-low latency*
+- **Tier 2:** Gemini (2.0 Flash) - *High logic and long context*
+- **Tier 3:** OpenRouter (Llama 3.3 70B Instruct) - *Heavy reasoning*
+- **Tier 4:** Ollama (Mistral/Phi3) - *Local offline fallback*
 
-- Lightweight login/signup with Django session accounts
-- Guest mode for local demo usage
-- Multi-chat sidebar with create-on-first-send behavior
-- PostgreSQL persistence for conversations and messages
-- Context-aware message edit with timeline truncation and AI regeneration
-- Message delete with future-message cleanup
-- Retry AI flow for failed bot responses
-- Gemini health check and Ollama fallback status
-- Frontend resynchronization from backend `messages[]` after every write
-- Secrets stored in `.env`, with `.env.example` for setup
+### 2. Smart "Cooldown Memory" & Rate Limit Handling
+If the system detects an API provider is rate-limited (`HTTP 429`), it places that provider into a 60-second cooldown memory block. Subsequent rapid-fire questions bypass the blocked provider entirely, saving network overhead and ensuring the user gets the fastest response possible.
 
-## Architecture
+If *all* cloud providers hit limits simultaneously, the system triggers a seamless **20-second Auto-Retry Wait Loop** while displaying professional, dynamic loading messages to the user (`Thinking...` → `Processing...` → `Switching Provider...`).
 
-```text
-Angular UI
-  -> Django REST API
-  -> PostgreSQL source of truth
-  -> Gemini or Ollama
-  -> Django response with messages[]
-  -> Angular syncMessagesFromServer()
-```
+### 3. Data Privacy Shield (PII Redaction)
+Before any message is sent to an external AI API, the local Django backend strips out Personally Identifiable Information (PII) such as emails and phone numbers, replacing them with `[REDACTED]`.
 
-Angular `messages[]` is only a UI copy. PostgreSQL is the source of truth. After send, edit, delete, or retry, the frontend must use the server response or reload the selected chat.
+### 4. Enterprise-Ready Frontend (Angular)
+- Clean, responsive UI with smart auto-scrolling.
+- **Message CRUD:** Edit sent messages (which rewrites AI history context) or delete messages dynamically.
+- **Conversation Management:** Auto-generates titles for chats, renames, and manages history cleanly.
+- Strict blank-input protection and robust loading states without exposing raw error messages or "Retry" buttons.
 
-## Context-Aware CRUD Flow
+---
 
-Normal CRUD updates one row. This project handles chat CRUD differently:
+## 🛠️ Technology Stack
 
-1. The user edits an earlier user message.
-2. Django updates that message in PostgreSQL.
-3. Django deletes all later messages in the same conversation.
-4. Django rebuilds AI history from remaining database rows.
-5. Gemini or Ollama generates a new bot reply.
-6. Django saves the new bot message.
-7. Angular replaces the UI state with the returned `messages[]`.
+- **Backend:** Python, Django, Django REST Framework (DRF)
+- **Database:** PostgreSQL (with SQLite fallback for local testing)
+- **Frontend:** Angular, TypeScript, HTML/CSS
+- **APIs:** Groq, Google Gemini, OpenRouter
+- **Local AI:** Ollama
 
-This protects the conversation from stale AI replies.
+---
 
-Important: truncation is permanent for the current database timeline. When an earlier user message is edited or deleted, the later message rows are deleted from PostgreSQL and replaced by the regenerated path. The current project does not keep a temporary trash or audit copy of those removed rows.
+## 🚀 Setup & Installation
 
-## Important API Endpoints
+### Prerequisites
+- Python 3.10+
+- Node.js 18+ & Angular CLI
+- PostgreSQL (Optional, defaults to SQLite if not configured)
 
-Base URL: `http://127.0.0.1:8000/api/`
+### 1. Backend Setup
+```bash
+# Navigate to project
+cd a_project
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | `/health/` | Check Django, database, Gemini, Ollama |
-| POST | `/conversation/create/` | Create a conversation |
-| GET | `/auth/status/` | Check current login session |
-| POST | `/auth/signup/` | Create a user account |
-| POST | `/auth/login/` | Log in with username/password |
-| POST | `/auth/logout/` | Log out current session |
-| GET | `/conversations/` | Load sidebar conversations |
-| PUT | `/conversation/rename/<id>/` | Rename a conversation |
-| DELETE | `/conversation/delete/<id>/` | Delete a conversation |
-| GET | `/messages/<conversation_id>/` | Load messages for one chat |
-| POST | `/chat/` | Save user message and AI reply |
-| PUT | `/update/<message_id>/` | Edit message and regenerate if needed |
-| DELETE | `/delete/<message_id>/` | Delete message timeline and regenerate if needed |
+# Install dependencies
+pip install -r requirements.txt
 
-## Database Schema
+# Create .env file from template
+cp .env.example .env
+# Edit .env and add your API keys!
 
-### Conversation
-
-| Field | Purpose |
-|---|---|
-| `id` | Primary key |
-| `title` | Sidebar title |
-| `created_at` | Created timestamp |
-| `updated_at` | Last update timestamp |
-
-### Message
-
-| Field | Purpose |
-|---|---|
-| `id` | Primary key |
-| `text` | Message content |
-| `sender` | `user` or `bot` |
-| `conversation_id` | Parent conversation |
-| `created_at` | Created timestamp |
-
-## Setup
-
-### Backend
-
-```powershell
-cd D:\my-chatbot\a_project
-copy .env.example .env
-python -m pip install -r requirements.txt
+# Run migrations and start server
 python manage.py migrate
 python manage.py runserver
 ```
 
-Update `.env` with your local PostgreSQL password and Gemini key.
+### 2. Frontend Setup
+```bash
+# Navigate to UI directory
+cd chatbot-ui
 
-### Frontend
-
-```powershell
-cd D:\my-chatbot\chatbot-ui
+# Install dependencies
 npm install
-npm start
+
+# Start development server
+ng serve
 ```
 
-Open `http://localhost:4200`.
+### 3. Production Deployment
+For production, the backend uses `gunicorn` and should be placed behind an Nginx reverse proxy. The frontend should be built via `ng build --configuration production` and served statically via Vercel, Netlify, or standard web servers.
 
-### Environment Variables
+---
 
-| Variable | Purpose |
-|---|---|
-| `GEMINI_API_KEY` | Gemini API key |
-| `GEMINI_MODEL` | Gemini model name |
-| `DB_NAME` | PostgreSQL database name |
-| `DB_USER` | PostgreSQL user |
-| `DB_PASSWORD` | PostgreSQL password |
-| `DB_HOST` | PostgreSQL host |
-| `DB_PORT` | PostgreSQL port |
-| `USE_SQLITE` | Set `true` only for SQLite fallback |
-| `OLLAMA_URL` | Local Ollama URL |
-| `OLLAMA_MODEL` | Local fallback model |
-| `MAX_MESSAGE_LENGTH` | Backend message length limit |
+## 🔒 Security Note
+**Never commit your `.env` file.** This repository is configured to ignore `.env` files automatically to protect your API keys.
 
-## Demo Flow
-
-1. Start PostgreSQL.
-2. Start Django on `http://127.0.0.1:8000`.
-3. Start Angular on `http://localhost:4200`.
-4. Open `/api/health/` and confirm database plus at least one AI provider is ok.
-5. Create a new chat by sending the first message.
-6. Send a second message.
-7. Edit the first user message.
-8. Show that future messages are removed and a new AI response is generated.
-9. Refresh the browser and show persistence.
-10. Show the Django logs and PostgreSQL query output.
-
-## PostgreSQL Verification Query
-
-```sql
-SELECT id, sender, LEFT(text, 50), conversation_id
-FROM chatbot_message
-WHERE conversation_id = 1
-ORDER BY id;
-```
-
-Replace `1` with the active conversation id.
-
-## Demo Screenshot Placeholders
-
-- `screenshots/01-health.png` - health endpoint
-- `screenshots/02-chat.png` - normal chat
-- `screenshots/03-edit-regenerate.png` - edited message and regenerated reply
-- `screenshots/04-database-query.png` - PostgreSQL verification
-
-## Troubleshooting
-
-| Problem | Fix |
-|---|---|
-| Red status dot | Start Django and check `http://127.0.0.1:8000/api/health/` |
-| Database error | Confirm PostgreSQL is running and `.env` DB values are correct |
-| Gemini missing | Add a real `GEMINI_API_KEY` to `.env` and restart Django |
-| Gemini quota exhausted | Wait for quota reset, switch key/project, or use Ollama fallback |
-| Ollama timeout | Start Ollama, load the model once with `ollama run mistral`, then retry |
-| Login/signup database error | Run `python manage.py migrate` so Django auth tables exist |
-| AI offline | Start Ollama or fix Gemini key/model |
-| Browser shows stale result | Hard refresh with `Ctrl+F5` |
-| Many empty chats | Use the sidebar delete button; new chats are created only on first send |
-
-## Future Improvements
-
-- Toast notifications instead of inline banners
-- Dedicated Angular API service
-- Separate backend AI helper module
-- Automated backend tests for regeneration behavior
-- Screenshot folder for final submission evidence
-
-## Do Not Change During Final Demo
-
-- Timeline truncation after edits/deletes
-- `messages[]` response contract
-- `syncMessagesFromServer()` frontend flow
-- `newChat()` create-on-first-send behavior
-- PostgreSQL as the source of truth
-- Retry AI behavior
+---
+*Architected and developed by Balaji Sakthivel.*

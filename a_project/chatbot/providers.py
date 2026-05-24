@@ -35,10 +35,10 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
-GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama3-8b-8192")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.1-8b-instant")
 
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
-OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-2-70b-chat")
+OPENROUTER_MODEL = os.environ.get("OPENROUTER_MODEL", "meta-llama/llama-3.3-70b-instruct:free")
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
 OLLAMA_PRIMARY_MODEL = os.environ.get("OLLAMA_PRIMARY_MODEL", "mistral")
@@ -54,10 +54,10 @@ You are a Professional Corporate Assistant. You are highly intelligent, efficien
 
 # Timeout per provider (seconds)
 TIMEOUTS = {
-    "gemini": 12,
-    "groq": 10,
-    "openrouter": 10,
-    "ollama": 18,
+    "gemini": 45,
+    "groq": 15,
+    "openrouter": 30,
+    "ollama": 30,
 }
 
 # Initialize Gemini client
@@ -132,7 +132,7 @@ class ProviderCooldown:
 
 
 # Global cooldown tracker
-_provider_cooldown = ProviderCooldown(cooldown_seconds=60)
+_provider_cooldown = ProviderCooldown(cooldown_seconds=30)
 
 
 # ================================================================
@@ -261,8 +261,9 @@ class GroqProvider:
             return " ".join(words) if words else "New Chat"
 
         messages = [{"role": "system", "content": SYSTEM_PROMPT.strip()}]
-        for msg in history:
-            messages.append({"role": msg["role"], "content": msg["content"]})
+        for msg in history[-10:]:
+            role = "user" if msg["role"] == "user" else "assistant"
+            messages.append({"role": role, "content": msg["content"]})
         messages.append({"role": "user", "content": prompt})
 
         resp = requests.post(
@@ -297,8 +298,9 @@ class OpenRouterProvider:
             return " ".join(words) if words else "New Chat"
 
         messages = [{"role": "system", "content": SYSTEM_PROMPT.strip()}]
-        for msg in history:
-            messages.append({"role": msg["role"], "content": msg["content"]})
+        for msg in history[-10:]:
+            role = "user" if msg["role"] == "user" else "assistant"
+            messages.append({"role": role, "content": msg["content"]})
         messages.append({"role": "user", "content": prompt})
 
         resp = requests.post(
@@ -355,7 +357,8 @@ class OllamaProvider:
 
         messages = [{"role": "system", "content": SYSTEM_PROMPT.strip()}]
         for msg in history:
-            messages.append({"role": msg["role"], "content": msg["content"]})
+            role = "user" if msg["role"] == "user" else "assistant"
+            messages.append({"role": role, "content": msg["content"]})
         if not history or history[-1]["content"] != prompt:
             messages.append({"role": "user", "content": prompt})
 
@@ -408,12 +411,14 @@ class AIOrchestrator:
         """
         Call AI providers with fallback chain.
         Returns (response_text, provider_used)
+
+        Smart auto-retry: if all cloud providers are rate-limited at once,
+        waits 20 seconds silently and retries the full chain once more.
+        This prevents "Retry AI" spam during burst testing.
         """
         sticky_provider = AIOrchestrator.get_sticky_provider(conversation) if conversation else None
 
-        # Build provider chain
         if sticky_provider:
-            # Try sticky provider first
             chain = [(sticky_provider, None)] + [
                 (name, impl) for name, impl in AIOrchestrator.PROVIDER_CHAIN
                 if name != sticky_provider
@@ -421,73 +426,87 @@ class AIOrchestrator:
         else:
             chain = AIOrchestrator.PROVIDER_CHAIN
 
+        MAX_ATTEMPTS = 2
+        AUTO_RETRY_WAIT = 20  # seconds
         last_error = None
-        for provider_name, provider_impl in chain:
-            # Skip unavailable providers
-            if provider_name == "ollama_primary":
-                if not OllamaProvider.available():
-                    logger.debug("Ollama not available, skipping")
-                    continue
-                provider = OllamaProvider
-                model = OLLAMA_PRIMARY_MODEL
-            elif provider_name == "ollama_secondary":
-                if not OllamaProvider.available():
-                    continue
-                provider = OllamaProvider
-                model = OLLAMA_SECONDARY_MODEL
-            elif provider_name == "gemini":
-                if not GeminiProvider.available():
-                    continue
-                provider = GeminiProvider
-                model = None
-            elif provider_name == "groq":
-                if not GroqProvider.available():
-                    continue
-                provider = GroqProvider
-                model = None
-            elif provider_name == "openrouter":
-                if not OpenRouterProvider.available():
-                    continue
-                provider = OpenRouterProvider
-                model = None
-            else:
-                continue
 
-            # Check cooldown
-            if _provider_cooldown.is_in_cooldown(provider_name):
-                logger.debug(f"Provider {provider_name} in cooldown, skipping")
-                continue
+        for attempt in range(MAX_ATTEMPTS):
+            if attempt > 0:
+                logger.info(f"[AUTO-RETRY] Rate-limited. Waiting {AUTO_RETRY_WAIT}s then retrying...")
+                time.sleep(AUTO_RETRY_WAIT)
+                # Clear cooldowns so we can try providers again
+                for pname, _ in chain:
+                    with _provider_cooldown._lock:
+                        _provider_cooldown.cooldown_until.pop(pname, None)
 
-            try:
-                logger.info(f"Attempting provider: {provider_name}")
+            all_rate_limited = True
+            last_error = None
 
-                # Call provider
-                if provider_name.startswith("ollama"):
-                    response = provider.call(prompt, history, task=task, model=model)
+            for provider_name, provider_impl in chain:
+                if provider_name == "ollama_primary":
+                    if not OllamaProvider.available():
+                        continue
+                    provider = OllamaProvider
+                    model = OLLAMA_PRIMARY_MODEL
+                elif provider_name == "ollama_secondary":
+                    if not OllamaProvider.available():
+                        continue
+                    provider = OllamaProvider
+                    model = OLLAMA_SECONDARY_MODEL
+                elif provider_name == "gemini":
+                    if not GeminiProvider.available():
+                        continue
+                    provider = GeminiProvider
+                    model = None
+                elif provider_name == "groq":
+                    if not GroqProvider.available():
+                        continue
+                    provider = GroqProvider
+                    model = None
+                elif provider_name == "openrouter":
+                    if not OpenRouterProvider.available():
+                        continue
+                    provider = OpenRouterProvider
+                    model = None
                 else:
-                    response = provider.call(prompt, history, task=task)
+                    continue
 
-                # Success: clear failure history and update sticky provider
-                _provider_cooldown.clear_failures(provider_name)
-                if conversation:
-                    AIOrchestrator.set_sticky_provider(conversation, provider_name)
+                if _provider_cooldown.is_in_cooldown(provider_name):
+                    continue
 
-                logger.info(f"Success with {provider_name}")
-                return response, provider_name
+                try:
+                    logger.info(f"Attempting provider: {provider_name}")
+                    if provider_name.startswith("ollama"):
+                        response = provider.call(prompt, history, task=task, model=model)
+                    else:
+                        response = provider.call(prompt, history, task=task)
 
-            except Exception as exc:
-                error_type = classify_error(exc)
-                logger.warning(f"Provider {provider_name} failed ({error_type}): {exc}")
-                _provider_cooldown.record_failure(provider_name)
+                    _provider_cooldown.clear_failures(provider_name)
+                    if conversation:
+                        AIOrchestrator.set_sticky_provider(conversation, provider_name)
 
-                # Trigger cooldown if repeated failures
-                if _provider_cooldown.should_cooldown(provider_name):
-                    _provider_cooldown.activate_cooldown(provider_name)
+                    logger.info(f"Success with {provider_name}")
+                    return response, provider_name
 
-                last_error = exc
-                continue
+                except Exception as exc:
+                    error_type = classify_error(exc)
+                    logger.warning(f"Provider {provider_name} failed ({error_type}): {exc}")
+                    _provider_cooldown.record_failure(provider_name)
+                    if _provider_cooldown.should_cooldown(provider_name):
+                        _provider_cooldown.activate_cooldown(provider_name)
+                    # Only cloud provider failures affect the retry decision.
+                    # Ollama is an optional offline provider — its 500 errors
+                    # must NOT prevent the auto-retry from firing.
+                    is_cloud_provider = not provider_name.startswith("ollama")
+                    if is_cloud_provider and error_type != "quota":
+                        all_rate_limited = False
+                    last_error = exc
+                    continue
 
-        # All providers failed
+            # If failures weren't all rate-limits, no point waiting and retrying
+            if not all_rate_limited or attempt >= MAX_ATTEMPTS - 1:
+                break
+
         logger.error("All providers exhausted")
         if last_error:
             safe_msg = sanitize_error_message(last_error)

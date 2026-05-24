@@ -38,9 +38,11 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   connectionStatus = 'Checking...';
   statusLevel: 'ok' | 'degraded' | 'offline' = 'offline';
   errorBanner = '';
+  loadingStatus = 'Thinking...';
 
   private shouldScroll = false;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private loadingTimers: ReturnType<typeof setTimeout>[] = [];
   private readonly httpOptions = { withCredentials: true };
   private pendingSendDebounce: ReturnType<typeof setTimeout> | null = null;
   private pendingEditDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -64,6 +66,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     if (this.healthTimer) {
       clearInterval(this.healthTimer);
     }
+    this.stopLoadingCycle();
     this.clearPendingDebounces();
   }
 
@@ -72,6 +75,27 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     if (this.pendingEditDebounce) clearTimeout(this.pendingEditDebounce);
     if (this.pendingRetryDebounce) clearTimeout(this.pendingRetryDebounce);
     if (this.pendingDeleteDebounce) clearTimeout(this.pendingDeleteDebounce);
+  }
+
+  private startLoadingCycle() {
+    this.stopLoadingCycle();
+    this.loadingStatus = 'Thinking...';
+    const stages = [
+      { delay: 8000,  text: 'Processing...' },
+      { delay: 18000, text: 'Finding best provider...' },
+      { delay: 28000, text: 'Switching AI provider...' },
+      { delay: 42000, text: 'Almost there...' },
+    ];
+    stages.forEach(stage => {
+      const t = setTimeout(() => { this.loadingStatus = stage.text; }, stage.delay);
+      this.loadingTimers.push(t);
+    });
+  }
+
+  private stopLoadingCycle() {
+    this.loadingTimers.forEach(t => clearTimeout(t));
+    this.loadingTimers = [];
+    this.loadingStatus = 'Thinking...';
   }
 
   ngAfterViewChecked() {
@@ -90,15 +114,15 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
 
     const details = msg.text.replace(/^SYSTEM_ERROR:\s*/i, '').trim().toLowerCase();
     if (details.includes('quota') || details.includes('429') || details.includes('rate limit')) {
-      return 'AI temporarily unavailable. Gemini quota is currently exhausted and the fallback did not complete. Please retry after checking the AI services.';
+      return 'AI temporarily unavailable due to high server load across all providers.';
     }
     if (details.includes('timed out') || details.includes('timeout')) {
-      return 'AI temporarily unavailable. The fallback service timed out. Please retry after checking Ollama.';
+      return 'AI temporarily unavailable. The fallback service timed out.';
     }
     if (details.includes('connection')) {
-      return 'AI temporarily unavailable. The fallback service appears offline. Please retry after checking Ollama.';
+      return 'AI temporarily unavailable. The fallback service appears offline.';
     }
-    return 'AI temporarily unavailable. Please retry after checking the AI services.';
+    return 'AI temporarily unavailable due to an unexpected error.';
   }
 
   hasSystemErrorAtEnd(): boolean {
@@ -258,6 +282,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     this.isSending = true;
     this.errorBanner = '';
     this.cancelEdit();
+    this.startLoadingCycle();
 
     this.http.post<any>(`${API}/chat/`, {
       message: secureText,
@@ -266,9 +291,11 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       next: (res) => {
         if (res.new_title) this.loadConversations();
         if (res.messages) this.syncMessagesFromServer(res.messages);
+        this.stopLoadingCycle();
         this.isSending = false;
       },
       error: () => {
+        this.stopLoadingCycle();
         this.errorBanner = 'Send failed - is Django running on port 8000?';
         this.isSending = false;
         if (this.currentConversationId) this.loadChat(this.currentConversationId);
@@ -289,14 +316,17 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       this.pendingRetryDebounce = null;
       this.isRegenerating = true;
       this.errorBanner = '';
+      this.startLoadingCycle();
       this.http.put<any>(`${API}/update/${lastUser.id}/`, { text: lastUser.text }, this.httpOptions).pipe(
         timeout(HTTP_TIMEOUT_MS)
       ).subscribe({
         next: res => {
           if (res.messages) this.syncMessagesFromServer(res.messages);
+          this.stopLoadingCycle();
           this.isRegenerating = false;
         },
         error: () => {
+          this.stopLoadingCycle();
           this.errorBanner = 'Retry failed - check AI services and try again.';
           this.isRegenerating = false;
         }
@@ -331,15 +361,18 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       this.pendingEditDebounce = null;
       this.isRegenerating = true;
       this.errorBanner = '';
+      this.startLoadingCycle();
       this.http.put<any>(`${API}/update/${msg.id}/`, { text: this.editDraft.trim() }, this.httpOptions).pipe(
         timeout(HTTP_TIMEOUT_MS)
       ).subscribe({
         next: (res) => {
           this.cancelEdit();
           if (res.messages) this.syncMessagesFromServer(res.messages);
+          this.stopLoadingCycle();
           this.isRegenerating = false;
         },
         error: () => {
+          this.stopLoadingCycle();
           this.errorBanner = 'Edit failed - check AI services and try again.';
           this.isRegenerating = false;
         }
