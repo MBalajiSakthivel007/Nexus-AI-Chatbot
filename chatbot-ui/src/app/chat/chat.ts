@@ -3,8 +3,9 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
 import { timeout, catchError, of } from 'rxjs';
+import { environment } from '../../environments/environment';
 
-const API = 'http://localhost:8000/api';
+const API = environment.apiUrl;
 const HTTP_TIMEOUT_MS = 60000;
 const QUICK_HTTP_TIMEOUT_MS = 15000;
 const MAX_MESSAGE_LENGTH = 4000;

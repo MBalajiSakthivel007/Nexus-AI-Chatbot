@@ -4,8 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
 import { timeout } from 'rxjs';
 import { Chat } from './chat/chat';
+import { environment } from '../environments/environment';
 
-const API = 'http://localhost:8000/api';
+const API = environment.apiUrl;
 const AUTH_TIMEOUT_MS = 10000;
 
 interface AuthResponse {

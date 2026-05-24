@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: nexus-ai-backend
+    env: python
+    rootDir: a_project
+    buildCommand: "./build.sh"
+    startCommand: "gunicorn a_project.wsgi:application --bind 0.0.0.0:$PORT"
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nexus-db
+          property: connectionString
+      - key: DEBUG
+        value: "False"
+      - key: CORS_ALLOW_ALL_ORIGINS
+        value: "True"
+
+databases:
+  - name: nexus-db
+    databaseName: nexus
+    user: nexus_user
