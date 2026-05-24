@@ -1,87 +1,112 @@
-# Nexus AI Chatbot 🤖
-
-An enterprise-grade, high-performance AI Chatbot featuring a custom **multi-provider fallback orchestration system**, dynamic loading UI, and strict data privacy shields. 
-
-Built with **Django (PostgreSQL)** for the robust backend and **Angular** for the seamless, interactive frontend interface.
-
-## 🌟 Key Features
-
-### 1. Advanced AI Orchestration & Fallback Engine
-Never experience downtime. The orchestrator automatically routes requests through a priority chain of AI models. If one API is exhausted or offline, it instantly (0ms delay) falls back to the next available provider.
-- **Tier 1:** Groq (Llama 3.1 8B Instant) - *Ultra-low latency*
-- **Tier 2:** Gemini (2.0 Flash) - *High logic and long context*
-- **Tier 3:** OpenRouter (Llama 3.3 70B Instruct) - *Heavy reasoning*
-- **Tier 4:** Ollama (Mistral/Phi3) - *Local offline fallback*
-
-### 2. Smart "Cooldown Memory" & Rate Limit Handling
-If the system detects an API provider is rate-limited (`HTTP 429`), it places that provider into a 60-second cooldown memory block. Subsequent rapid-fire questions bypass the blocked provider entirely, saving network overhead and ensuring the user gets the fastest response possible.
-
-If *all* cloud providers hit limits simultaneously, the system triggers a seamless **20-second Auto-Retry Wait Loop** while displaying professional, dynamic loading messages to the user (`Thinking...` → `Processing...` → `Switching Provider...`).
-
-### 3. Data Privacy Shield (PII Redaction)
-Before any message is sent to an external AI API, the local Django backend strips out Personally Identifiable Information (PII) such as emails and phone numbers, replacing them with `[REDACTED]`.
-
-### 4. Enterprise-Ready Frontend (Angular)
-- Clean, responsive UI with smart auto-scrolling.
-- **Message CRUD:** Edit sent messages (which rewrites AI history context) or delete messages dynamically.
-- **Conversation Management:** Auto-generates titles for chats, renames, and manages history cleanly.
-- Strict blank-input protection and robust loading states without exposing raw error messages or "Retry" buttons.
+<div align="center">
+  <h1>🚀 Nexus AI Console</h1>
+  <p><b>An Enterprise-Grade, Multi-Model AI Chatbot Architecture</b></p>
+  <p>Built to be completely unbreakable. Featuring an advanced zero-downtime AI fallback orchestrator, aggressive rate-limit handling, "Cooldown Memory," and strict PII Data Shields.</p>
+</div>
 
 ---
 
-## 🛠️ Technology Stack
+## 💡 The Vision
+Most chatbot side-projects simply connect to a single API (like OpenAI) and crash the moment they hit a rate limit or a network error. 
 
-- **Backend:** Python, Django, Django REST Framework (DRF)
-- **Database:** PostgreSQL (with SQLite fallback for local testing)
-- **Frontend:** Angular, TypeScript, HTML/CSS
-- **APIs:** Groq, Google Gemini, OpenRouter
-- **Local AI:** Ollama
+**Nexus AI Console is different.** 
+It is engineered like a high-availability microservice. If Groq's servers go down, it fails over to Gemini in 0.001 seconds. If Gemini hits a rate limit, it cascades to OpenRouter. If the entire internet dies, it boots up a local offline Ollama model. It guarantees a response, providing a completely seamless experience to the user without ever showing an ugly "Error 500: Try again" button.
 
 ---
 
-## 🚀 Setup & Installation
+## 🏗️ Core Architecture & Features
 
-### Prerequisites
-- Python 3.10+
-- Node.js 18+ & Angular CLI
-- PostgreSQL (Optional, defaults to SQLite if not configured)
+### 🧠 1. The Fallback Orchestrator (Zero Downtime)
+At the heart of the Django backend is the `AIOrchestrator`. It routes requests through a strict priority chain:
+1. **Tier 1 (Groq):** `llama-3.1-8b-instant` — Prio 1 for extreme low-latency processing.
+2. **Tier 2 (Gemini):** `gemini-2.0-flash` — Prio 2 for complex reasoning and huge context windows.
+3. **Tier 3 (OpenRouter):** `llama-3.3-70b-instruct:free` — Prio 3 for heavy lifting and fallback logic.
+4. **Tier 4 (Ollama):** `mistral` / `phi3` — Prio 4 for completely localized, offline fallback.
 
-### 1. Backend Setup
+### 🛡️ 2. "Cooldown Memory" Engine
+If an API provider returns an `HTTP 429 Too Many Requests`, the Orchestrator registers that provider into a **60-second Cooldown Memory**. 
+*Why does this matter?* When the user fires off their next question 2 seconds later, the system doesn't waste network time querying a dead provider; it instantly skips it and routes to the next healthy node. 
+
+### ⏱️ 3. The 20-Second Auto-Wait Loop
+What happens if the user copy-pastes so fast that they exhaust the free tier limits of *every single provider globally* in the exact same millisecond? 
+Instead of throwing an error, the system enters a **Silent 20-Second Auto-Wait State**. The Angular frontend dynamically displays reassuring loading text (`Thinking...` → `Processing...` → `Finding best provider...`) while the backend waits for the API quotas to clear, seamlessly delivering the final answer automatically.
+
+### 🔒 4. PII Data Shield (Regex Redaction)
+Security first. Before any text leaves the local Django server, a Regex filter sweeps the prompt and completely removes Personally Identifiable Information (Emails, Phone numbers), replacing them with `[REDACTED]`.
+
+---
+
+## 📡 Complete REST API Documentation
+
+The backend is fully decoupled from the Angular frontend, communicating entirely via Django REST Framework (DRF) JSON endpoints.
+
+| HTTP Method | API Endpoint Path | Description | Data Handling |
+| :--- | :--- | :--- | :--- |
+| **`GET`** | `/api/health/` | **Diagnostic Health Check**. Verifies DB and AI provider statuses. | Returns JSON status payload. |
+| **`POST`** | `/api/chat/` | **Core Message Pipeline**. Triggers the AI Orchestrator and Fallback system. | Accepts `{"message": "str", "conversation_id": int}`. |
+| **`GET`** | `/api/conversations/` | **Fetch All Chats**. Retrieves history sidebar items for the user. | Returns array of Conversation objects. |
+| **`POST`** | `/api/conversation/create/` | **Start New Chat**. Initializes a fresh context session. | Returns new `conversation_id`. |
+| **`GET`** | `/api/messages/<conv_id>/`| **Load Chat History**. Retrieves full message history for a specific chat. | Returns array of Message objects. |
+| **`PUT`** | `/api/update/<msg_id>/` | **Time Travel (Edit/Retry)**. Deletes all subsequent history and regenerates AI response from edit point. | Accepts `{"text": "new prompt"}`. |
+| **`DELETE`**| `/api/delete/<msg_id>/` | **Scrub Message**. Deletes a specific message from DB and context. | Returns `204 No Content`. |
+| **`PUT`** | `/api/conversation/rename/<id>/` | **Manual Rename**. Overrides the AI auto-generated conversation title. | Accepts `{"title": "new name"}`. |
+| **`DELETE`**| `/api/conversation/delete/<id>/` | **Delete Chat**. Wipes the entire conversation thread from DB. | Returns `204 No Content`. |
+
+*(Note: `/api/auth/` endpoints are scaffolded for future session-based security expansion).*
+
+---
+
+## 💻 Tech Stack Summary
+
+| Layer | Technologies Used | Purpose in Architecture |
+| :--- | :--- | :--- |
+| **Frontend UI** | Angular 18+, TypeScript, CSS3 | Single Page App, reactive state, dynamic loading cycles. |
+| **Backend API** | Python 3.10, Django 5+, DRF | Core business logic, routing, AI Orchestration. |
+| **Database** | PostgreSQL, SQLite (Dev) | Persistent chat histories and provider memory. |
+| **AI LLMs** | Groq, Gemini, OpenRouter, Ollama | Multi-model intelligent response generation. |
+
+---
+
+## 🛠️ Developer Setup & Installation
+
+### 1. Database & Backend (Django)
 ```bash
-# Navigate to project
-cd a_project
+# Clone the repository
+git clone https://github.com/MBalajiSakthivel007/Nexus-AI-Chatbot.git
+cd Nexus-AI-Chatbot/a_project
 
-# Install dependencies
+# Install robust Python dependencies
 pip install -r requirements.txt
 
-# Create .env file from template
+# Secure Environment Configuration
+# NEVER commit the .env file. Copy the example file and add your keys.
 cp .env.example .env
-# Edit .env and add your API keys!
 
-# Run migrations and start server
+# Run database migrations and start Gunicorn/Dev server
 python manage.py migrate
 python manage.py runserver
 ```
 
-### 2. Frontend Setup
+### 2. Client Application (Angular)
 ```bash
-# Navigate to UI directory
-cd chatbot-ui
+# Open a new terminal tab
+cd Nexus-AI-Chatbot/chatbot-ui
 
-# Install dependencies
+# Install Node modules
 npm install
 
-# Start development server
+# Launch local dev server
 ng serve
 ```
 
-### 3. Production Deployment
-For production, the backend uses `gunicorn` and should be placed behind an Nginx reverse proxy. The frontend should be built via `ng build --configuration production` and served statically via Vercel, Netlify, or standard web servers.
+### 3. Production Deployment Notes
+- This system is configured with `gunicorn` in `requirements.txt` for immediate deployment on platforms like Render, AWS, or Heroku.
+- Ensure `DEBUG=False` and configure `ALLOWED_HOSTS` in your production `.env`.
+- Frontend can be compiled via `ng build --configuration production` and hosted freely on Vercel or Netlify.
 
 ---
 
-## 🔒 Security Note
-**Never commit your `.env` file.** This repository is configured to ignore `.env` files automatically to protect your API keys.
-
----
-*Architected and developed by Balaji Sakthivel.*
+<div align="center">
+  <p><b>Crafted with ❤️ by Balaji Sakthivel</b></p>
+  <p><i>Building scalable, resilient software for the modern web.</i></p>
+</div>
