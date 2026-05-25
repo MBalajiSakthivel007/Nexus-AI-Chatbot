@@ -1,6 +1,5 @@
 from pathlib import Path
 import os
-import dj_database_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -82,6 +81,7 @@ else:
     # Use DATABASE_URL if available (Render), otherwise fallback to local postgres config
     database_url = os.environ.get("DATABASE_URL")
     if database_url:
+        import dj_database_url
         DATABASES = {
             "default": dj_database_url.parse(database_url)
         }
