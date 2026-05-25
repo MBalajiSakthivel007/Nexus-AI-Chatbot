@@ -40,7 +40,6 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.security.SecurityMiddleware",
-    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -85,6 +84,7 @@ else:
         DATABASES = {
             "default": dj_database_url.parse(database_url)
         }
+        MIDDLEWARE.insert(2, "whitenoise.middleware.WhiteNoiseMiddleware")
     else:
         DATABASES = {
             "default": {
@@ -108,7 +108,7 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https?://127\.0\.0\.1:\d+$",
 ]
 if os.environ.get("FRONTEND_URL"):
-    CORS_ALLOWED_ORIGIN_REGEXES.append(r"^https://.*" + os.environ.get("FRONTEND_URL").replace(".", "\.") + r"$")
+    CORS_ALLOWED_ORIGIN_REGEXES.append(r"^https://.*" + os.environ.get("FRONTEND_URL").replace(".", r"\.") + r"$")
 
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:4200",
