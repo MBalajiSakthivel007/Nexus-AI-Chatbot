@@ -106,6 +106,7 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https?://localhost:\d+$",
     r"^https?://127\.0\.0\.1:\d+$",
+    r"^https://.*\.vercel\.app$",
 ]
 if os.environ.get("FRONTEND_URL"):
     CORS_ALLOWED_ORIGIN_REGEXES.append(r"^https://.*" + os.environ.get("FRONTEND_URL").replace(".", r"\.") + r"$")
@@ -113,6 +114,7 @@ if os.environ.get("FRONTEND_URL"):
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:4200",
     "http://127.0.0.1:4200",
+    "https://nexus-ai-chatbot-ivory.vercel.app",
 ]
 if os.environ.get("FRONTEND_URL"):
     CSRF_TRUSTED_ORIGINS.append("https://" + os.environ.get("FRONTEND_URL"))
