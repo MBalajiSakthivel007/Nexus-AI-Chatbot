@@ -1,0 +1,70 @@
+/* MARKDOWN STYLES (Scoped to bot bubble) */
+::ng-deep .markdown-body {
+    font-size: 15px;
+    line-height: 1.6;
+    color: #1f2937;
+}
+::ng-deep .markdown-body h1,
+::ng-deep .markdown-body h2,
+::ng-deep .markdown-body h3 {
+    margin-top: 1.5em;
+    margin-bottom: 0.5em;
+    font-weight: 700;
+    color: #111827;
+}
+::ng-deep .markdown-body h1 { font-size: 1.5em; }
+::ng-deep .markdown-body h2 { font-size: 1.3em; }
+::ng-deep .markdown-body h3 { font-size: 1.1em; }
+
+::ng-deep .markdown-body p {
+    margin-bottom: 1em;
+}
+::ng-deep .markdown-body p:last-child {
+    margin-bottom: 0;
+}
+
+::ng-deep .markdown-body ul,
+::ng-deep .markdown-body ol {
+    margin-bottom: 1em;
+    padding-left: 1.5em;
+}
+::ng-deep .markdown-body li {
+    margin-bottom: 0.25em;
+}
+
+::ng-deep .markdown-body blockquote {
+    margin: 1em 0;
+    padding: 0.5em 1em;
+    border-left: 4px solid var(--accent-blue);
+    background: #f1f5f9;
+    color: #475569;
+    border-radius: 0 4px 4px 0;
+}
+
+::ng-deep .markdown-body code {
+    background: #f1f5f9;
+    padding: 0.2em 0.4em;
+    border-radius: 4px;
+    font-family: 'Fira Code', 'JetBrains Mono', monospace;
+    font-size: 0.9em;
+    color: #be123c;
+}
+
+::ng-deep .markdown-body pre {
+    background: #0d1117;
+    padding: 1rem;
+    border-radius: 8px;
+    overflow-x: auto;
+    margin-bottom: 1em;
+}
+::ng-deep .markdown-body pre code {
+    background: transparent;
+    padding: 0;
+    color: inherit;
+    font-size: 0.85em;
+}
+
+::ng-deep .markdown-body strong {
+    font-weight: 700;
+    color: #111827;
+}

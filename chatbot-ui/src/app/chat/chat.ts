@@ -4,6 +4,8 @@ import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
 import { timeout, catchError, of } from 'rxjs';
 import { environment } from '../../environments/environment';
+import { marked } from 'marked';
+import hljs from 'highlight.js';
 
 const API = environment.apiUrl;
 const HTTP_TIMEOUT_MS = 60000;
@@ -22,7 +24,7 @@ interface ChatMessage {
   standalone: true,
   imports: [CommonModule, FormsModule, HttpClientModule],
   templateUrl: './chat.html',
-  styleUrls: ['./chat.css']
+  styleUrls: ['./chat.css', './markdown.css']
 })
 export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   @ViewChild('chatBox') private chatBox!: ElementRef;
@@ -58,9 +60,21 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   ngOnInit() {
+    this.configureMarkdown();
     this.loadConversations();
     this.checkBackendHealth();
     this.healthTimer = setInterval(() => this.checkBackendHealth(), 30000);
+  }
+
+  private configureMarkdown() {
+    marked.setOptions({
+      highlight: function(code, lang) {
+        const language = hljs.getLanguage(lang) ? lang : 'plaintext';
+        return hljs.highlight(code, { language }).value;
+      },
+      breaks: true,
+      gfm: true
+    });
   }
 
   ngOnDestroy() {
@@ -129,6 +143,14 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   hasSystemErrorAtEnd(): boolean {
     const last = this.messages[this.messages.length - 1];
     return !!last && last.sender === 'bot' && this.isSystemMessage(last);
+  }
+
+  renderMarkdown(text: string): string {
+    try {
+      return marked.parse(text) as string;
+    } catch (e) {
+      return text;
+    }
   }
 
   checkBackendHealth() {

@@ -42,7 +42,15 @@
                      [ngClass]="msg.sender === 'user' ? 'user-bubble' : 'bot-bubble'"
                      [class.system-error-bubble]="isSystemMessage(msg)">
 
-                    <div *ngIf="editingMessageId !== msg.id" class="msg-text">{{ displayMessageText(msg) }}</div>
+                    <div *ngIf="editingMessageId !== msg.id" class="msg-text">
+                        <ng-container *ngIf="msg.sender === 'user' || isSystemMessage(msg)">
+                            {{ displayMessageText(msg) }}
+                        </ng-container>
+                        <div *ngIf="msg.sender === 'bot' && !isSystemMessage(msg)" 
+                             class="markdown-body" 
+                             [innerHTML]="renderMarkdown(msg.text)">
+                        </div>
+                    </div>
 
                     <textarea *ngIf="editingMessageId === msg.id"
                               class="edit-box"
