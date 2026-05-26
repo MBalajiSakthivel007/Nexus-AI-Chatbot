@@ -1,8 +1,7 @@
-/* MARKDOWN STYLES (Scoped to bot bubble) */
 ::ng-deep .markdown-body {
     font-size: 15px;
     line-height: 1.6;
-    color: #1f2937;
+    color: #f1f1f1;
 }
 ::ng-deep .markdown-body h1,
 ::ng-deep .markdown-body h2,
@@ -10,7 +9,7 @@
     margin-top: 1.5em;
     margin-bottom: 0.5em;
     font-weight: 700;
-    color: #111827;
+    color: #ffffff;
 }
 ::ng-deep .markdown-body h1 { font-size: 1.5em; }
 ::ng-deep .markdown-body h2 { font-size: 1.3em; }
@@ -36,18 +35,18 @@
     margin: 1em 0;
     padding: 0.5em 1em;
     border-left: 4px solid var(--accent-blue);
-    background: #f1f5f9;
-    color: #475569;
+    background: rgba(255, 255, 255, 0.05);
+    color: #d1d5db;
     border-radius: 0 4px 4px 0;
 }
 
 ::ng-deep .markdown-body code {
-    background: #f1f5f9;
+    background: rgba(255, 255, 255, 0.1);
     padding: 0.2em 0.4em;
     border-radius: 4px;
     font-family: 'Fira Code', 'JetBrains Mono', monospace;
     font-size: 0.9em;
-    color: #be123c;
+    color: #fca5a5;
 }
 
 ::ng-deep .markdown-body pre {
@@ -66,5 +65,5 @@
 
 ::ng-deep .markdown-body strong {
     font-weight: 700;
-    color: #111827;
+    color: #ffffff;
 }
