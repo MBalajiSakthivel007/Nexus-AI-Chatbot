@@ -5,6 +5,7 @@ import { HttpClient, HttpClientModule } from '@angular/common/http';
 import { timeout, catchError, of } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { marked } from 'marked';
+import { markedHighlight } from 'marked-highlight';
 import hljs from 'highlight.js';
 
 const API = environment.apiUrl;
@@ -67,11 +68,15 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   private configureMarkdown() {
-    marked.setOptions({
-      highlight: function(code, lang) {
+    marked.use(markedHighlight({
+      langPrefix: 'hljs language-',
+      highlight(code, lang) {
         const language = hljs.getLanguage(lang) ? lang : 'plaintext';
         return hljs.highlight(code, { language }).value;
-      },
+      }
+    }));
+    
+    marked.setOptions({
       breaks: true,
       gfm: true
     });
