@@ -153,6 +153,9 @@ def system_status(request):
     return HttpResponse(html)
 
 
+from django.views.decorators.csrf import ensure_csrf_cookie
+
+@ensure_csrf_cookie
 @api_view(["GET"])
 def auth_status(request):
     return Response(auth_payload(request))
