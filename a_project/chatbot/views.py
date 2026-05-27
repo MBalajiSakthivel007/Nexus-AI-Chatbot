@@ -260,10 +260,21 @@ def create_conversation(request):
     return Response({"id": conv.id, "title": conv.title})
 
 
+from django.db.models import Q
+
 @api_view(["GET"])
 def get_conversations(request):
     log("API", "===== GET /api/conversations/ =====")
-    convs = conversation_scope(request).order_by("-id")
+    q = request.query_params.get("q", "").strip()
+    scope = conversation_scope(request)
+    
+    if q:
+        scope = scope.filter(
+            Q(title__icontains=q) | 
+            Q(messages__text__icontains=q)
+        ).distinct()
+        
+    convs = scope.order_by("-id")
     return Response([{"id": c.id, "title": c.title} for c in convs])
 
 

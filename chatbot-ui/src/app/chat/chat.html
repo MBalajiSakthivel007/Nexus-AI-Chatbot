@@ -10,13 +10,15 @@
                    class="search-input" 
                    placeholder="Search chats..." 
                    [(ngModel)]="searchQuery"
+                   (ngModelChange)="onSearchChange($event)"
                    [disabled]="isBusy">
         </div>
 
         <div class="conv-list">
-            <div *ngFor="let conv of filteredConversations"
+            <div *ngFor="let conv of conversations"
                  class="conv-item"
                  [class.active]="conv.id === currentConversationId"
+                 [class.message-match]="!titleContainsQuery(conv.title)"
                  (click)="loadChat(conv.id)">
                 <span class="conv-title" [innerHTML]="highlightMatch(conv.title)"></span>
                 <span class="conv-actions" (click)="$event.stopPropagation()">

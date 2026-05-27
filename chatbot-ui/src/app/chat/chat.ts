@@ -2,7 +2,8 @@ import { Component, OnInit, OnDestroy, AfterViewChecked, ElementRef, ViewChild }
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
-import { timeout, catchError, of } from 'rxjs';
+import { timeout, catchError, of, Subject } from 'rxjs';
+import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { marked } from 'marked';
 import { markedHighlight } from 'marked-highlight';
@@ -44,6 +45,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   errorBanner = '';
   loadingStatus = 'Thinking...';
   searchQuery = '';
+  searchSubject = new Subject<string>();
 
   private shouldScroll = false;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
@@ -61,12 +63,13 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     return this.isSending || this.isCreatingConversation || this.isRegenerating;
   }
 
-  get filteredConversations() {
-    if (!this.searchQuery.trim()) {
-      return this.conversations;
-    }
-    const query = this.searchQuery.toLowerCase().trim();
-    return this.conversations.filter(c => c.title.toLowerCase().includes(query));
+  onSearchChange(query: string) {
+    this.searchSubject.next(query);
+  }
+
+  titleContainsQuery(title: string): boolean {
+    if (!this.searchQuery.trim()) return true;
+    return title.toLowerCase().includes(this.searchQuery.toLowerCase().trim());
   }
 
   highlightMatch(title: string): string {
@@ -98,6 +101,13 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     this.loadConversations();
     this.checkBackendHealth();
     this.healthTimer = setInterval(() => this.checkBackendHealth(), 30000);
+
+    this.searchSubject.pipe(
+      debounceTime(400),
+      distinctUntilChanged()
+    ).subscribe(query => {
+      this.loadConversations(query);
+    });
   }
 
   private configureMarkdown() {
@@ -228,8 +238,9 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     return text.replace(emailRegex, '[REDACTED]').replace(phoneRegex, '[REDACTED]');
   }
 
-  loadConversations() {
-    this.http.get<any[]>(`${API}/conversations/`, this.httpOptions).pipe(
+  loadConversations(query: string = '') {
+    const url = query.trim() ? `${API}/conversations/?q=${encodeURIComponent(query.trim())}` : `${API}/conversations/`;
+    this.http.get<any[]>(url, this.httpOptions).pipe(
       timeout(QUICK_HTTP_TIMEOUT_MS)
     ).subscribe({
       next: data => (this.conversations = data),
