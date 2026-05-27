@@ -43,6 +43,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   statusLevel: 'ok' | 'degraded' | 'offline' = 'offline';
   errorBanner = '';
   loadingStatus = 'Thinking...';
+  searchQuery = '';
 
   private shouldScroll = false;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
@@ -58,6 +59,38 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
 
   get isBusy(): boolean {
     return this.isSending || this.isCreatingConversation || this.isRegenerating;
+  }
+
+  get filteredConversations() {
+    if (!this.searchQuery.trim()) {
+      return this.conversations;
+    }
+    const query = this.searchQuery.toLowerCase().trim();
+    return this.conversations.filter(c => c.title.toLowerCase().includes(query));
+  }
+
+  highlightMatch(title: string): string {
+    if (!this.searchQuery.trim()) return this.escapeHtml(title);
+    
+    const escapedTitle = this.escapeHtml(title);
+    const escapedQuery = this.escapeHtml(this.searchQuery.trim());
+    
+    // Safely replace matched segments with a highlighted span
+    const regex = new RegExp(`(${this.escapeRegExp(escapedQuery)})`, 'gi');
+    return escapedTitle.replace(regex, '<span class="match-highlight">$1</span>');
+  }
+
+  private escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  }
+
+  private escapeRegExp(text: string): string {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
   ngOnInit() {

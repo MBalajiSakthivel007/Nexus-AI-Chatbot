@@ -41,6 +41,35 @@ body {
 }
 .app-name { font-weight: 800; letter-spacing: -0.5px; font-size: 20px; color: var(--accent-blue); }
 
+.search-container {
+    padding: 0 15px 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+}
+.search-input {
+    width: 100%;
+    background: #0f1117;
+    border: 1px solid #30384a;
+    color: #e6e6e6;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    outline: none;
+    transition: 0.2s;
+    font-family: inherit;
+}
+.search-input:focus {
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+.search-input::placeholder { color: #64748b; }
+
+::ng-deep .match-highlight {
+    background: #475569;
+    color: #fff;
+    border-radius: 2px;
+    padding: 0 2px;
+}
+
 .conv-list {
     flex: 1;
     padding: 20px 15px;
