@@ -5,12 +5,20 @@
             <div class="app-name">NEXUS CONSOLE</div>
         </div>
 
+        <div class="search-container">
+            <input type="text" 
+                   class="search-input" 
+                   placeholder="Search chats..." 
+                   [(ngModel)]="searchQuery"
+                   [disabled]="isBusy">
+        </div>
+
         <div class="conv-list">
-            <div *ngFor="let conv of conversations"
+            <div *ngFor="let conv of filteredConversations"
                  class="conv-item"
                  [class.active]="conv.id === currentConversationId"
                  (click)="loadChat(conv.id)">
-                <span class="conv-title">{{ conv.title }}</span>
+                <span class="conv-title" [innerHTML]="highlightMatch(conv.title)"></span>
                 <span class="conv-actions" (click)="$event.stopPropagation()">
                     <button type="button" class="btn-icon" title="Rename" (click)="renameConversation(conv, $event)" [disabled]="isBusy">R</button>
                     <button type="button" class="btn-icon btn-danger" title="Delete" (click)="deleteConversation(conv, $event)" [disabled]="isBusy">x</button>
