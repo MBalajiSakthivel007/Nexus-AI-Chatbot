@@ -1,112 +1,128 @@
 <div align="center">
   <h1>🚀 Nexus AI Console</h1>
-  <p><b>An Enterprise-Grade, Multi-Model AI Chatbot Architecture</b></p>
-  <p>Built to be completely unbreakable. Featuring an advanced zero-downtime AI fallback orchestrator, aggressive rate-limit handling, "Cooldown Memory," and strict PII Data Shields.</p>
+  <p><b>A Multi-Provider AI Chatbot with Automatic Fallback</b></p>
+  <p>Angular + Django chatbot that keeps answering when an AI provider fails, using an orchestrator with timeouts, cooldowns and automatic fallback across Gemini, Groq, OpenRouter and Ollama.</p>
 </div>
 
 ---
 
-## 💡 The Vision
-Most chatbot side-projects simply connect to a single API (like OpenAI) and crash the moment they hit a rate limit or a network error. 
+## 💡 The Idea
+Most chatbot projects connect to a single AI API and stop working the moment that API hits a rate limit or a network error.
 
-**Nexus AI Console is different.** 
-It is engineered like a high-availability microservice. If Groq's servers go down, it fails over to Gemini in 0.001 seconds. If Gemini hits a rate limit, it cascades to OpenRouter. If the entire internet dies, it boots up a local offline Ollama model. It guarantees a response, providing a completely seamless experience to the user without ever showing an ugly "Error 500: Try again" button.
+**Nexus AI Console** routes every message through an orchestrator. If one provider fails or times out, it moves to the next one. If every cloud provider is rate-limited, it waits and retries. As a last resort it can use a local Ollama model, so it can still answer offline.
 
 ---
 
 ## 🏗️ Core Architecture & Features
 
-### 🧠 1. The Fallback Orchestrator (Zero Downtime)
-At the heart of the Django backend is the `AIOrchestrator`. It routes requests through a strict priority chain:
-1. **Tier 1 (Groq):** `llama-3.1-8b-instant` — Prio 1 for extreme low-latency processing.
-2. **Tier 2 (Gemini):** `gemini-2.0-flash` — Prio 2 for complex reasoning and huge context windows.
-3. **Tier 3 (OpenRouter):** `llama-3.3-70b-instruct:free` — Prio 3 for heavy lifting and fallback logic.
-4. **Tier 4 (Ollama):** `mistral` / `phi3` — Prio 4 for completely localized, offline fallback.
+### 🧠 1. The Fallback Orchestrator
+The `AIOrchestrator` in `a_project/chatbot/providers.py` tries providers in this order:
 
-### 🛡️ 2. "Cooldown Memory" Engine
-If an API provider returns an `HTTP 429 Too Many Requests`, the Orchestrator registers that provider into a **60-second Cooldown Memory**. 
-*Why does this matter?* When the user fires off their next question 2 seconds later, the system doesn't waste network time querying a dead provider; it instantly skips it and routes to the next healthy node. 
-
-### ⏱️ 3. The 20-Second Auto-Wait Loop
-What happens if the user copy-pastes so fast that they exhaust the free tier limits of *every single provider globally* in the exact same millisecond? 
-Instead of throwing an error, the system enters a **Silent 20-Second Auto-Wait State**. The Angular frontend dynamically displays reassuring loading text (`Thinking...` → `Processing...` → `Finding best provider...`) while the backend waits for the API quotas to clear, seamlessly delivering the final answer automatically.
-
-### 🔒 4. PII Data Shield (Regex Redaction)
-Security first. Before any text leaves the local Django server, a Regex filter sweeps the prompt and completely removes Personally Identifiable Information (Emails, Phone numbers), replacing them with `[REDACTED]`.
-
----
-
-## 📡 Complete REST API Documentation
-
-The backend is fully decoupled from the Angular frontend, communicating entirely via Django REST Framework (DRF) JSON endpoints.
-
-| HTTP Method | API Endpoint Path | Description | Data Handling |
+| Order | Provider | Default model | Timeout |
 | :--- | :--- | :--- | :--- |
-| **`GET`** | `/api/health/` | **Diagnostic Health Check**. Verifies DB and AI provider statuses. | Returns JSON status payload. |
-| **`POST`** | `/api/chat/` | **Core Message Pipeline**. Triggers the AI Orchestrator and Fallback system. | Accepts `{"message": "str", "conversation_id": int}`. |
-| **`GET`** | `/api/conversations/` | **Fetch All Chats**. Retrieves history sidebar items for the user. | Returns array of Conversation objects. |
-| **`POST`** | `/api/conversation/create/` | **Start New Chat**. Initializes a fresh context session. | Returns new `conversation_id`. |
-| **`GET`** | `/api/messages/<conv_id>/`| **Load Chat History**. Retrieves full message history for a specific chat. | Returns array of Message objects. |
-| **`PUT`** | `/api/update/<msg_id>/` | **Time Travel (Edit/Retry)**. Deletes all subsequent history and regenerates AI response from edit point. | Accepts `{"text": "new prompt"}`. |
-| **`DELETE`**| `/api/delete/<msg_id>/` | **Scrub Message**. Deletes a specific message from DB and context. | Returns `204 No Content`. |
-| **`PUT`** | `/api/conversation/rename/<id>/` | **Manual Rename**. Overrides the AI auto-generated conversation title. | Accepts `{"title": "new name"}`. |
-| **`DELETE`**| `/api/conversation/delete/<id>/` | **Delete Chat**. Wipes the entire conversation thread from DB. | Returns `204 No Content`. |
+| 1 | Gemini | `gemini-2.0-flash` | 45 s |
+| 2 | Groq | `llama-3.1-8b-instant` | 15 s |
+| 3 | OpenRouter | `meta-llama/llama-3.3-70b-instruct:free` | 30 s |
+| 4 | Ollama (local) | `mistral`, then `phi3` | 30 s |
 
-*(Note: `/api/auth/` endpoints are scaffolded for future session-based security expansion).*
+- **Sticky provider:** the provider that last answered a conversation is tried first for that conversation.
+- Providers without an API key (or an unreachable Ollama) are skipped automatically.
+- Models can be changed with environment variables (see `a_project/.env.example`).
+
+### 🛡️ 2. Cooldown Memory
+If a provider fails **3 times within 120 seconds**, it is put on a **30-second cooldown** and skipped, so the next message does not waste time on a failing provider.
+
+### ⏱️ 3. Auto-Wait and Retry
+If every cloud provider is rate-limited, the backend waits **20 seconds** and tries once more (maximum 2 attempts). Meanwhile the Angular UI shows loading text (`Thinking...` → `Processing...` → `Finding best provider...`). If everything still fails, the user sees *"AI temporarily unavailable. Please retry."* instead of a crash.
+
+### 🔒 4. Data Shield
+Before a message is sent from the Angular app, a regex filter replaces email addresses and 10-digit phone numbers with `[REDACTED]`. This applies to new messages and edited messages.
+
+### 🩺 5. Health Check
+`GET /api/health/` checks the database and every provider and returns `ok` or `degraded`. The status light in the UI shows which providers are ready.
 
 ---
 
-## 💻 Tech Stack Summary
+## 📡 REST API
 
-| Layer | Technologies Used | Purpose in Architecture |
+| Method | Endpoint | Description | Body |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health/` | Database and AI provider status | – |
+| `GET` | `/api/auth/status/` | Current login state (also sets the CSRF cookie) | – |
+| `POST` | `/api/auth/signup/` | Create an account and log in | `{"username", "password"}` |
+| `POST` | `/api/auth/login/` | Log in | `{"username", "password"}` |
+| `POST` | `/api/auth/logout/` | Log out | – |
+| `POST` | `/api/chat/` | Send a message through the orchestrator | `{"message": "str", "conversation_id": int}` |
+| `GET` | `/api/conversations/` | List chats (`?q=` searches titles and messages) | – |
+| `POST` | `/api/conversation/create/` | Start a new chat | – |
+| `PUT` | `/api/conversation/rename/<id>/` | Rename a chat | `{"title": "new name"}` |
+| `DELETE` | `/api/conversation/delete/<id>/` | Delete a chat | – |
+| `GET` | `/api/messages/<conv_id>/` | Load a chat's messages | – |
+| `PUT` | `/api/update/<msg_id>/` | Edit a message: deletes later messages and regenerates the reply | `{"text": "new prompt"}` |
+| `DELETE` | `/api/delete/<msg_id>/` | Delete a message and everything after it | – |
+
+Guests (not logged in) can chat too; their chats are kept separate from logged-in users' chats.
+
+---
+
+## 💻 Tech Stack
+
+| Layer | Technologies | Purpose |
 | :--- | :--- | :--- |
-| **Frontend UI** | Angular 18+, TypeScript, CSS3 | Single Page App, reactive state, dynamic loading cycles. |
-| **Backend API** | Python 3.10, Django 5+, DRF | Core business logic, routing, AI Orchestration. |
-| **Database** | PostgreSQL, SQLite (Dev) | Persistent chat histories and provider memory. |
-| **AI LLMs** | Groq, Gemini, OpenRouter, Ollama | Multi-model intelligent response generation. |
+| **Frontend** | Angular 17, TypeScript, CSS3, marked + highlight.js | Single-page chat UI with Markdown and code highlighting |
+| **Backend** | Python 3.10+, Django 5, Django REST Framework | REST API, sessions, AI orchestration |
+| **Database** | SQLite (local) or PostgreSQL | Conversations and messages |
+| **AI providers** | Gemini, Groq, OpenRouter, Ollama | Response generation with fallback |
 
 ---
 
-## 🛠️ Developer Setup & Installation
+## 🛠️ Setup
 
-### 1. Database & Backend (Django)
+### Requirements
+- **Python 3.10 or newer**
+- **Node.js 18 or 20 LTS** (Angular 17 supports these)
+- At least **one AI API key**, e.g. a free key from [Groq](https://console.groq.com/keys) or [Google AI Studio](https://aistudio.google.com/app/apikey)
+- PostgreSQL is **optional**: SQLite works out of the box
+
+### Option A: one click (Windows)
+Double-click **`START_NEXUS.bat`** in the project folder. It checks Python and Node, installs the packages, creates `a_project/.env` (asking for your API keys), creates the database tables, and starts both servers.
+
+### Option B: manual
 ```bash
-# Clone the repository
-git clone https://github.com/MBalajiSakthivel007/Nexus-AI-Chatbot.git
-cd Nexus-AI-Chatbot/a_project
-
-# Install robust Python dependencies
+# Backend
+cd a_project
+python -m venv venv
+venv\Scripts\activate            # macOS/Linux: source venv/bin/activate
 pip install -r requirements.txt
-
-# Secure Environment Configuration
-# NEVER commit the .env file. Copy the example file and add your keys.
-cp .env.example .env
-
-# Run database migrations and start Gunicorn/Dev server
+copy .env.example .env           # macOS/Linux: cp .env.example .env
+# edit .env and add at least one API key
 python manage.py migrate
-python manage.py runserver
+python manage.py runserver 8000
 ```
 
-### 2. Client Application (Angular)
 ```bash
-# Open a new terminal tab
-cd Nexus-AI-Chatbot/chatbot-ui
-
-# Install Node modules
+# Frontend (new terminal)
+cd chatbot-ui
 npm install
-
-# Launch local dev server
-ng serve
+npx ng serve --open
 ```
 
-### 3. Production Deployment Notes
-- This system is configured with `gunicorn` in `requirements.txt` for immediate deployment on platforms like Render, AWS, or Heroku.
-- Ensure `DEBUG=False` and configure `ALLOWED_HOSTS` in your production `.env`.
-- Frontend can be compiled via `ng build --configuration production` and hosted freely on Vercel or Netlify.
+Then open **http://localhost:4200**. Check the backend at **http://localhost:8000/api/health/**.
+
+### Troubleshooting
+| What you see | Cause | Fix |
+| :--- | :--- | :--- |
+| `Backend offline` / `Could not create chat` | Django is not running on port 8000 | Start the backend (Option A or B) |
+| `DB ok - AI offline` | No provider is available | Add an API key to `a_project/.env` and restart Django |
+| `migrate` fails with a PostgreSQL error | PostgreSQL not installed or wrong password | Set `USE_SQLITE=true` in `.env`, or fix the `DB_*` values |
+
+### Deployment notes
+- `render.yaml` deploys the backend on Render with Gunicorn and PostgreSQL. Add your API keys in the Render dashboard; they are not stored in the repo.
+- Set `DEBUG=false`, a strong `DJANGO_SECRET_KEY`, and `FRONTEND_URL` in production.
+- Build the frontend with `ng build --configuration production` and host it on Vercel or Netlify; `environment.prod.ts` holds the backend URL.
 
 ---
 
 <div align="center">
-  <p><b>Crafted with ❤️ by Balaji Sakthivel</b></p>
-  <p><i>Building scalable, resilient software for the modern web.</i></p>
+  <p><b>Built by Balaji Sakthivel</b></p>
 </div>
