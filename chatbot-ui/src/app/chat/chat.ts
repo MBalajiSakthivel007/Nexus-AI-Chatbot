@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy, AfterViewChecked, ElementRef, ViewChild }
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpClientModule } from '@angular/common/http';
-import { timeout, catchError, of, Subject } from 'rxjs';
+import { timeout, catchError, of, Subject, Subscription } from 'rxjs';
 import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { marked } from 'marked';
@@ -14,6 +14,7 @@ const HTTP_TIMEOUT_MS = 60000;
 const QUICK_HTTP_TIMEOUT_MS = 15000;
 const MAX_MESSAGE_LENGTH = 4000;
 const REQUEST_DEBOUNCE_MS = 300;
+let markdownConfigured = false;
 
 interface ChatMessage {
   id?: number;
@@ -56,6 +57,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   private pendingRetryDebounce: ReturnType<typeof setTimeout> | null = null;
   private pendingDeleteDebounce: ReturnType<typeof setTimeout> | null = null;
   private lastSuccessfulMessageId: number | null = null;
+  private searchSub: Subscription | null = null;
 
   constructor(private http: HttpClient) {}
 
@@ -102,7 +104,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     this.checkBackendHealth();
     this.healthTimer = setInterval(() => this.checkBackendHealth(), 30000);
 
-    this.searchSubject.pipe(
+    this.searchSub = this.searchSubject.pipe(
       debounceTime(400),
       distinctUntilChanged()
     ).subscribe(query => {
@@ -111,6 +113,8 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   private configureMarkdown() {
+    if (markdownConfigured) return;
+    markdownConfigured = true;
     marked.use(markedHighlight({
       langPrefix: 'hljs language-',
       highlight(code, lang) {
@@ -129,6 +133,7 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     if (this.healthTimer) {
       clearInterval(this.healthTimer);
     }
+    this.searchSub?.unsubscribe();
     this.stopLoadingCycle();
     this.clearPendingDebounces();
   }
@@ -212,11 +217,11 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
         return;
       }
       const db = res.checks?.database === 'ok';
-      const g = res.checks?.gemini === 'ok';
-      const o = res.checks?.ollama === 'ok';
-      if (db && (g || o)) {
+      const checks: Record<string, string> = res.checks || {};
+      const ready = Object.keys(checks).filter(k => k !== 'django' && k !== 'database' && checks[k] === 'ok');
+      if (db && ready.length) {
         this.statusLevel = 'ok';
-        this.connectionStatus = g ? 'Gemini ready' : 'Ollama ready';
+        this.connectionStatus = `AI ready (${ready.join(', ')})`;
       } else if (db) {
         this.statusLevel = 'degraded';
         this.connectionStatus = 'DB ok - AI offline';
@@ -244,9 +249,13 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       timeout(QUICK_HTTP_TIMEOUT_MS)
     ).subscribe({
       next: data => (this.conversations = data),
-      error: () => {
-        this.statusLevel = 'offline';
-        this.connectionStatus = 'Backend offline';
+      error: err => {
+        if (!err?.status) {
+          this.statusLevel = 'offline';
+          this.connectionStatus = 'Backend offline';
+        } else {
+          this.errorBanner = `Could not load chats (server error ${err.status}).`;
+        }
       }
     });
   }
@@ -298,7 +307,9 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     this.http.get<ChatMessage[]>(`${API}/messages/${id}/`, this.httpOptions).pipe(
       timeout(QUICK_HTTP_TIMEOUT_MS)
     ).subscribe({
-      next: data => this.syncMessagesFromServer(data),
+      next: data => {
+        if (this.currentConversationId === id) this.syncMessagesFromServer(data);
+      },
       error: () => this.errorBanner = 'Could not load messages.'
     });
   }
@@ -337,8 +348,10 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
           this.isCreatingConversation = false;
           this.executeSend();
         },
-        error: () => {
-          this.errorBanner = 'Could not create chat. Check Django and database connection.';
+        error: err => {
+          this.errorBanner = !err?.status
+            ? 'Backend offline - start Django on port 8000 (run START_NEXUS.bat).'
+            : `Could not create chat (server error ${err.status}). Check Django and database connection.`;
           this.isCreatingConversation = false;
           this.isSending = false;
         }
@@ -350,6 +363,16 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
 
   private executeSend() {
     const secureText = this.applyDataShield(this.userInput.trim());
+    const convId = this.currentConversationId;
+    if (!secureText) {
+      this.isSending = false;
+      return;
+    }
+    if (secureText.length > MAX_MESSAGE_LENGTH) {
+      this.errorBanner = `Message too long. Keep it under ${MAX_MESSAGE_LENGTH} characters.`;
+      this.isSending = false;
+      return;
+    }
     this.userInput = '';
     this.isSending = true;
     this.errorBanner = '';
@@ -362,15 +385,19 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
     }, this.httpOptions).pipe(timeout(HTTP_TIMEOUT_MS)).subscribe({
       next: (res) => {
         if (res.new_title) this.loadConversations();
-        if (res.messages) this.syncMessagesFromServer(res.messages);
+        if (res.messages && this.currentConversationId === convId) this.syncMessagesFromServer(res.messages);
         this.stopLoadingCycle();
         this.isSending = false;
       },
-      error: () => {
+      error: err => {
         this.stopLoadingCycle();
-        this.errorBanner = 'Send failed - is Django running on port 8000?';
         this.isSending = false;
         if (this.currentConversationId) this.loadChat(this.currentConversationId);
+        this.errorBanner = !err?.status
+          ? (err?.name === 'TimeoutError'
+            ? 'The AI took too long to answer. Please retry.'
+            : 'Send failed - backend not reachable. Is Django running on port 8000?')
+          : `Send failed (server error ${err.status}). Please try again.`;
       }
     });
   }
@@ -413,6 +440,10 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
   }
 
   cancelEdit() {
+    if (this.pendingEditDebounce) {
+      clearTimeout(this.pendingEditDebounce);
+      this.pendingEditDebounce = null;
+    }
     this.editingMessageId = null;
     this.editDraft = '';
   }
@@ -424,6 +455,9 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       return;
     }
 
+    const editedText = this.applyDataShield(this.editDraft.trim());
+    const convId = this.currentConversationId;
+
     // Debounce edit saves
     if (this.pendingEditDebounce) {
       clearTimeout(this.pendingEditDebounce);
@@ -434,12 +468,12 @@ export class Chat implements OnInit, OnDestroy, AfterViewChecked {
       this.isRegenerating = true;
       this.errorBanner = '';
       this.startLoadingCycle();
-      this.http.put<any>(`${API}/update/${msg.id}/`, { text: this.editDraft.trim() }, this.httpOptions).pipe(
+      this.http.put<any>(`${API}/update/${msg.id}/`, { text: editedText }, this.httpOptions).pipe(
         timeout(HTTP_TIMEOUT_MS)
       ).subscribe({
         next: (res) => {
           this.cancelEdit();
-          if (res.messages) this.syncMessagesFromServer(res.messages);
+          if (res.messages && this.currentConversationId === convId) this.syncMessagesFromServer(res.messages);
           this.stopLoadingCycle();
           this.isRegenerating = false;
         },
